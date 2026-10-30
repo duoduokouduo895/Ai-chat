@@ -69,7 +69,7 @@ const renderedBlocks = computed(() => {
     return [];
   }
 
-  const blocks = renderer.renderSafeMarkdownBlocks(props.text);
+  const blocks = renderer.renderSafeMarkdownBlocks(props.text, { completed: props.completed });
   if (!props.completed && blocks.length > 0) {
     blocks[blocks.length - 1] = appendCaret(blocks[blocks.length - 1]);
   }

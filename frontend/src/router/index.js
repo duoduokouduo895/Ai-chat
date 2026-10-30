@@ -1,11 +1,8 @@
 import { createRouter, createWebHistory } from 'vue-router';
 import { userApiService } from '../services/userApi.js';
 import guestSessionService from '../services/guestSessionService.js';
-import {
-  clearGuestState,
-  clearToken,
-  isGuest
-} from '../services/sessionStore.mjs';
+import authSessionService, { getAuthReadyPromise } from '../services/authSessionService.js';
+import { isGuest } from '../services/sessionStore.mjs';
 
 const MarketingPlatform = () => import('../components/layout/MarketingPlatform.vue');
 const Login = () => import('../components/login/Login.vue');
@@ -47,16 +44,17 @@ router.beforeEach((to, from, next) => {
     }
 
     if (to.path === '/') {
-      // 游客登录与工作区代码下载并行，避免首屏多等一个完整的接口往返
+      // 启动认证 Promise 门禁，供后续 API / 额度检查使用
+      getAuthReadyPromise();
       MarketingPlatform().catch(() => {});
-      userApiService.loginGuest().then(result => {
-        if (result.success) {
-          next();
-        } else {
+      userApiService.loginGuest().then((result) => {
+        if (!result.success && !result.aborted) {
           console.error('Guest login failed:', result.message);
-          next('/login');
+          router.push('/login').catch(() => {});
         }
       });
+      // 立即放行挂载，让 router.isReady() 尽快 resolve 并移除 startup-shell 骨架屏
+      next();
       return;
     }
 
@@ -78,11 +76,9 @@ router.beforeEach((to, from, next) => {
       return;
     }
 
-    if (hasGuestSession) {
-      clearToken();
-      clearGuestState();
-      guestSessionService.clearGuestSession();
-    }
+    // Cancel pending guest authentication as well as an existing guest session.
+    authSessionService.clearSession();
+    guestSessionService.clearGuestSession();
 
     next();
     return;

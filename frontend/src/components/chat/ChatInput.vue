@@ -54,7 +54,7 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import ModelPills from './ModelPills.vue';
 import KnowledgeSelector from '../knowledge/KnowledgeSelector.vue';
 import { createDecryptPlayback } from '../intro/introModel.mjs';
@@ -129,7 +129,43 @@ watch(() => props.message, (value) => {
   if (String(value || '').trim()) stopPlaceholder(true);
 });
 
-onBeforeUnmount(() => stopPlaceholder(false));
+const supportsFieldSizing = typeof CSS !== 'undefined' && Boolean(CSS.supports?.('field-sizing', 'content'));
+
+const adjustHeightFallback = () => {
+  if (supportsFieldSizing) return;
+  nextTick(() => {
+    const el = textareaRef.value;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 180)}px`;
+  });
+};
+
+let resizeObserver = null;
+let lastObservedWidth = 0;
+
+onMounted(() => {
+  if (supportsFieldSizing) return;
+  const el = textareaRef.value;
+  if (!el || typeof ResizeObserver === 'undefined') return;
+  lastObservedWidth = Math.round(el.getBoundingClientRect().width);
+  resizeObserver = new ResizeObserver((entries) => {
+    const entry = entries[0];
+    if (!entry) return;
+    const newWidth = Math.round(entry.contentRect.width);
+    if (lastObservedWidth && newWidth !== lastObservedWidth) {
+      adjustHeightFallback();
+    }
+    lastObservedWidth = newWidth;
+  });
+  resizeObserver.observe(el);
+});
+
+onBeforeUnmount(() => {
+  stopPlaceholder(false);
+  resizeObserver?.disconnect();
+  resizeObserver = null;
+});
 
 const localMessage = computed({
   get: () => props.message,
@@ -152,25 +188,7 @@ const handleEnterKey = (event) => {
   handleSend();
 };
 
-const adjustHeight = () => {
-  nextTick(() => {
-    const el = textareaRef.value;
-    if (!el) return;
-    // 先关闭过渡量出目标高度，再从当前高度过渡过去；直接从 auto 设值无法产生过渡
-    const from = el.offsetHeight;
-    el.style.transition = 'none';
-    el.style.height = 'auto';
-    const target = Math.min(el.scrollHeight, 180);
-    el.style.height = `${from}px`;
-    void el.offsetHeight;
-    el.style.transition = '';
-    if (target !== from) {
-      el.style.height = `${target}px`;
-    }
-  });
-};
-
-watch(localMessage, adjustHeight);
+watch(localMessage, adjustHeightFallback, { flush: 'post' });
 watch(knowledgeBaseIds, (value) => emit('update:selectedKnowledgeBaseIds', value), { deep: true });
 </script>
 
@@ -199,6 +217,7 @@ watch(knowledgeBaseIds, (value) => emit('update:selectedKnowledgeBaseIds', value
   border: 0;
   color: var(--text-primary);
   display: block;
+  field-sizing: content;
   font: inherit;
   font-size: var(--font-size-base);
   line-height: 1.6;
@@ -207,7 +226,6 @@ watch(knowledgeBaseIds, (value) => emit('update:selectedKnowledgeBaseIds', value
   outline: none;
   padding: 2px 4px 10px;
   resize: none;
-  transition: height 140ms cubic-bezier(0.22, 1, 0.36, 1);
   width: 100%;
 }
 

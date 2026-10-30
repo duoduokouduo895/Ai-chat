@@ -69,6 +69,7 @@
 
 <script setup>
 import { ref, onMounted } from 'vue'
+import { confirmDialog } from '@/services/feedback.mjs'
 import { SearchApiService } from '../../services/searchApi.js'
 import StateBlock from '../common/StateBlock.vue'
 
@@ -186,7 +187,14 @@ const removeHistory = async (index) => {
 }
 
 const clearAllHistory = async () => {
-  if (confirm('确定要清空所有搜索历史吗？')) {
+  const confirmed = await confirmDialog({
+    title: '清空搜索历史',
+    message: '确定要清空所有搜索历史吗？',
+    confirmText: '清空',
+    cancelText: '取消',
+    tone: 'danger'
+  });
+  if (confirmed) {
     try {
       historyError.value = ''
       // 调用后端清空搜索历史API

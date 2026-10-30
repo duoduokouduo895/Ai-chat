@@ -58,6 +58,8 @@ function wrapCodeBlocks(html) {
     .replace(/<\/code><\/pre>/g, '</code></pre></div>');
 }
 
+export { markdown, wrapCodeBlocks };
+
 /**
  * 把 Markdown 拆成顶层块分别渲染，流式输出时前面已完成的块 HTML 字符串不变，
  * 视图只需要替换最后一个仍在增长的块。返回的 HTML 仍需在调用方消毒。

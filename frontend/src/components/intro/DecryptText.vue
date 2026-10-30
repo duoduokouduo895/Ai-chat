@@ -1,12 +1,12 @@
 <template>
-  <span class="decrypt-text" :class="{ 'is-playing': playing }">
+  <span ref="rootRef" class="decrypt-text" :class="{ 'is-playing': playing }">
     <span class="decrypt-text__base">{{ text }}</span>
     <span v-if="playing" class="decrypt-text__overlay" aria-hidden="true">{{ shown }}</span>
   </span>
 </template>
 
 <script setup>
-import { onBeforeUnmount, ref, watch } from 'vue';
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { createDecryptPlayback } from './introModel.mjs';
 import { useIntroReveal } from './introReveal.mjs';
 
@@ -14,10 +14,21 @@ const props = defineProps({
   text: { type: String, default: '' }
 });
 
+const rootRef = ref(null);
 const intro = useIntroReveal();
 const playing = ref(false);
 const shown = ref(props.text);
 let playback = null;
+let isSuppressed = false;
+
+onMounted(() => {
+  const el = rootRef.value;
+  if (!el || typeof window === 'undefined') return;
+  const inMobileHeader = Boolean(el.closest('.mobile-workspace-header'));
+  if (inMobileHeader && window.matchMedia('(min-width: 769px)').matches) {
+    isSuppressed = true;
+  }
+});
 
 function stop(showFinal = true) {
   playback?.cancel();
@@ -29,7 +40,7 @@ function stop(showFinal = true) {
 function start() {
   stop(false);
   shown.value = props.text;
-  if (!props.text) return;
+  if (!props.text || isSuppressed) return;
   playing.value = true;
   playback = createDecryptPlayback({
     text: props.text,

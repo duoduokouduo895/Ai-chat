@@ -1,4 +1,5 @@
 import { ref } from 'vue';
+import { confirmDialog } from '@/services/feedback.mjs';
 import { getApiErrorMessage } from '@/services/apiErrorService.js';
 import { knowledgeApiService } from '@/services/knowledgeApi.js';
 
@@ -57,7 +58,14 @@ export function useKnowledgeWorkspace() {
   };
 
   const deleteKnowledgeBase = async (knowledgeBase) => {
-    if (!window.confirm(`确定要删除知识库"${knowledgeBase.name}"吗？此操作不可撤销。`)) return;
+    const confirmed = await confirmDialog({
+      title: '删除知识库',
+      message: `确定要删除知识库"${knowledgeBase.name}"吗？此操作不可撤销。`,
+      confirmText: '删除',
+      cancelText: '取消',
+      tone: 'danger'
+    });
+    if (!confirmed) return;
     operationError.value = '';
     try {
       const response = await knowledgeApiService.deleteKnowledgeBase(knowledgeBase.id);
@@ -95,7 +103,14 @@ export function useKnowledgeWorkspace() {
   };
 
   const deleteDocument = async (document) => {
-    if (!window.confirm(`确定要删除文档"${document.fileName}"吗？`)) return;
+    const confirmed = await confirmDialog({
+      title: '删除文档',
+      message: `确定要删除文档"${document.fileName}"吗？`,
+      confirmText: '删除',
+      cancelText: '取消',
+      tone: 'danger'
+    });
+    if (!confirmed) return;
     try {
       const response = await knowledgeApiService.deleteDocument(document.id);
       cleanupOperation.value = response.data || { status: "PENDING" };

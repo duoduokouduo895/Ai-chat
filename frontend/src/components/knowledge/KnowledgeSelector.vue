@@ -94,7 +94,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } fro
 import { knowledgeApiService } from '@/services/knowledgeApi';
 import { getApiErrorMessage } from '@/services/apiErrorService';
 import { notify } from '@/services/feedback.mjs';
-import { isGuest as readIsGuest } from '@/services/sessionStore.mjs';
+import { getAuthReadyPromise, getSessionEpoch, reactiveSession } from '@/services/authSessionService.js';
 
 const props = defineProps({
   modelValue: { type: Array, default: () => [] }
@@ -117,7 +117,7 @@ const listRef = ref(null);
 const selectedIds = ref([]);
 const knowledgeBases = ref([]);
 const loading = ref(false);
-const isGuest = readIsGuest();
+const isGuest = computed(() => reactiveSession.isGuest);
 const isOpen = ref(false);
 const activeIndex = ref(-1);
 const placement = ref('bottom');
@@ -293,20 +293,46 @@ const handleListKeydown = (event) => {
   }
 };
 
+let knowledgeLoadSeq = 0;
+let disposed = false;
+
 const loadKnowledgeBases = async () => {
+  const sequence = ++knowledgeLoadSeq;
+  const epoch = getSessionEpoch();
+  loading.value = true;
   try {
-    loading.value = true;
+    const ready = await getAuthReadyPromise();
+    if (disposed || sequence !== knowledgeLoadSeq || epoch !== getSessionEpoch()) return;
+    if (!ready || !reactiveSession.isLoggedIn || isGuest.value) {
+      knowledgeBases.value = [];
+      return;
+    }
     const response = await knowledgeApiService.getKnowledgeBases();
+    if (disposed || sequence !== knowledgeLoadSeq || epoch !== getSessionEpoch()) return;
     knowledgeBases.value = Array.isArray(response.data) ? response.data : [];
   } catch (error) {
+    if (disposed || sequence !== knowledgeLoadSeq || epoch !== getSessionEpoch()) return;
     notify.error(getApiErrorMessage(error, '加载知识库列表失败'));
   } finally {
-    loading.value = false;
+    if (!disposed && sequence === knowledgeLoadSeq) loading.value = false;
   }
 };
 
 onMounted(loadKnowledgeBases);
-onBeforeUnmount(removeListeners);
+
+watch(() => reactiveSession.epoch, () => {
+  knowledgeLoadSeq++;
+  knowledgeBases.value = [];
+  loading.value = false;
+  if (reactiveSession.isLoggedIn && !isGuest.value) {
+    loadKnowledgeBases();
+  }
+});
+onBeforeUnmount(() => {
+  disposed = true;
+  knowledgeLoadSeq++;
+  removeListeners();
+});
 </script>
 
 <style scoped>

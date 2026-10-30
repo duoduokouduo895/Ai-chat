@@ -1,8 +1,8 @@
 import heartbeatService from './heartbeatService.js';
 import { notify } from './feedback.mjs';
+import authSessionService from './authSessionService.js';
 import {
   clearGuestState,
-  clearSessionState,
   getGuestSessionStartedAt,
   isGuest,
   setGuestSessionStartedAt
@@ -48,7 +48,7 @@ class GuestSessionService {
 
     this.stop();
     heartbeatService.stop();
-    clearSessionState();
+    authSessionService.clearSession();
     this.clearGuestSession();
 
     if (!this.hasShownExpiryNotice) {
