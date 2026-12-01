@@ -46,7 +46,7 @@ class ConversationContextLoaderMemoryTest {
         when(store.load(8L)).thenReturn(Mono.just(memory));
         var covered = turn(20, "旧问题", "旧回答");
         var recent = turn(21, "新问题", "新回答");
-        when(repository.findCompletedContext(8L)).thenReturn(Flux.just(recent, covered));
+        when(repository.findCompletedContextAfter(8L, 20L, 100)).thenReturn(Flux.just(recent, covered));
         var request = request("下一步做什么？");
 
         assertEquals("下一步做什么？", loader.prepare(request, request.getTrimmedMessage()).block());
@@ -56,13 +56,15 @@ class ConversationContextLoaderMemoryTest {
         assertTrue(request.getMemoryBlock().contains("回答使用中文"));
         assertTrue(request.isHistoryRecallAvailable());
         assertFalse(request.isMemoryCompactionDue());
+        verify(repository).findCompletedContextAfter(8L, 20L, 100);
+        verify(repository, never()).findCompletedContext(8L);
         verify(store, never()).search(anyLong(), anyString(), anyInt());
     }
 
     @Test
     void recallsArchivedOriginalsWhenTheQuestionPointsBack() {
         when(store.load(8L)).thenReturn(Mono.just(new ConversationMemory(1, 20, "摘要", List.of())));
-        when(repository.findCompletedContext(8L)).thenReturn(Flux.empty());
+        when(repository.findCompletedContextAfter(8L, 20L, 100)).thenReturn(Flux.empty());
         when(store.search(8L, "我之前说的端口是多少？", 3))
                 .thenReturn(Flux.just(new ArchivedTurn(12, "服务端口定为 8443", "好的，已记录 8443。")));
         var request = request("我之前说的端口是多少？");
@@ -108,7 +110,7 @@ class ConversationContextLoaderMemoryTest {
         model.setTokenEstimatorModel("gpt-4o");
         models.getModels().put("small", model);
         when(store.load(8L)).thenReturn(Mono.just(new ConversationMemory(1, 20, "摘".repeat(3000), List.of())));
-        when(repository.findCompletedContext(8L)).thenReturn(Flux.empty());
+        when(repository.findCompletedContextAfter(8L, 20L, 100)).thenReturn(Flux.empty());
         var request = ChatRequest.builder().conversationId(8L).model("small").prompt("问".repeat(400)).build();
 
         loader.prepare(request, request.getTrimmedMessage()).block();

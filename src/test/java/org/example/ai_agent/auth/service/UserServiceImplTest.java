@@ -17,7 +17,6 @@ import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
 
 import java.time.Duration;
-import java.util.Date;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
@@ -94,16 +93,15 @@ class UserServiceImplTest {
         registration.setEmail("alice@example.com");
         registration.setPassword("Password123");
 
-        Date expiration = new Date(System.currentTimeMillis() + Duration.ofHours(1).toMillis());
+        var token = new JwtUtil.IssuedToken("new-token", "new-jti",
+                System.currentTimeMillis() + Duration.ofHours(1).toMillis());
         when(userRepository.findById(42L)).thenReturn(Mono.just(guest));
         when(userRepository.existsByUsernameAndUserIdNot("alice", 42L)).thenReturn(Mono.just(false));
         when(userRepository.existsByEmailAndUserIdNot("alice@example.com", 42L)).thenReturn(Mono.just(false));
         when(passwordEncoder.encode("Password123")).thenReturn("new-hash");
         when(userRepository.save(guest)).thenReturn(Mono.just(guest));
-        when(jwtUtil.generateToken("alice", 42L, false)).thenReturn("new-token");
-        when(jwtUtil.getIdFromToken("new-token")).thenReturn("new-jti");
-        when(jwtUtil.getExpirationDateFromToken("new-token")).thenReturn(expiration);
-        when(jwtUtil.refreshSessionTtl("new-token")).thenReturn(Duration.ofHours(1));
+        when(jwtUtil.generateToken("alice", 42L, false)).thenReturn(token);
+        when(jwtUtil.refreshSessionTtl(token)).thenReturn(Duration.ofHours(1));
         when(jwtUtil.getUserIdFromToken("old-token")).thenReturn(42L);
         when(jwtUtil.getIdFromToken("old-token")).thenReturn("old-jti");
         when(redisTemplate.opsForValue()).thenReturn(valueOperations);
@@ -148,6 +146,40 @@ class UserServiceImplTest {
 
         verify(userRepository, never()).save(any(User.class));
         verify(jwtUtil, never()).generateToken(anyString(), any(), anyBoolean());
+    }
+
+    @Test
+    void loginOffloadsPasswordVerificationToBoundedElasticScheduler() {
+        User user = new User();
+        user.setUserId(42L);
+        user.setUsername("alice");
+        user.setPassword("stored-hash");
+        user.setIsGuest(false);
+
+        var token = new JwtUtil.IssuedToken("login-token", "login-jti",
+                System.currentTimeMillis() + Duration.ofHours(1).toMillis());
+        var encoderThread = new java.util.concurrent.atomic.AtomicReference<String>();
+        when(userRepository.findByUsername("alice")).thenReturn(Mono.just(user));
+        when(passwordEncoder.matches("Password123", "stored-hash")).thenAnswer(invocation -> {
+            encoderThread.set(Thread.currentThread().getName());
+            return true;
+        });
+        when(jwtUtil.generateToken("alice", 42L, false)).thenReturn(token);
+        when(jwtUtil.refreshSessionTtl(token)).thenReturn(Duration.ofHours(1));
+        when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+        when(redisTemplate.opsForSet()).thenReturn(setOperations);
+        when(valueOperations.set(anyString(), anyString(), any(Duration.class))).thenReturn(Mono.just(true));
+        when(setOperations.add(anyString(), anyString())).thenReturn(Mono.just(1L));
+        when(redisTemplate.expire(anyString(), any(Duration.class))).thenReturn(Mono.just(true));
+
+        StepVerifier.create(service().loginUser("alice", "Password123"))
+                .expectNext("login-token")
+                .verifyComplete();
+
+        org.junit.jupiter.api.Assertions.assertNotNull(encoderThread.get());
+        org.junit.jupiter.api.Assertions.assertTrue(
+                encoderThread.get().startsWith("boundedElastic-"),
+                "Expected password matching on boundedElastic thread, got: " + encoderThread.get());
     }
 
     private UserServiceImpl service() {

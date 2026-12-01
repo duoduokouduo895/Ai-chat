@@ -2,10 +2,12 @@ package org.example.ai_agent.chat.service;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.example.ai_agent.chat.domain.AgentToolEvent;
 import org.example.ai_agent.chat.dto.ChatRequest;
 import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.stereotype.Component;
 
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 @Component
@@ -18,16 +20,31 @@ public class ChatStreamEventFactory {
     }
 
     public ServerSentEvent<String> metadata(ChatRequest request) {
+        String mode = request.isAgentMode() ? "agent" : request.isRagMode() ? "rag" : "normal";
         Map<String, Object> metadata = Map.of(
                 "type", "metadata",
                 "protocolVersion", 2,
                 "conversationId", request.getConversationId(),
-                "mode", request.isRagMode() ? "rag" : "normal",
+                "mode", mode,
                 "model", request.getEffectiveModelId()
         );
         return ServerSentEvent.<String>builder()
                 .event("metadata")
                 .data(toJson(metadata))
+                .build();
+    }
+
+    public ServerSentEvent<String> tool(AgentToolEvent event) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("type", "tool");
+        payload.put("stepId", event.stepId());
+        payload.put("toolName", event.toolName());
+        payload.put("status", event.status());
+        payload.put("summary", event.summary());
+        payload.put("durationMs", event.durationMs());
+        return ServerSentEvent.<String>builder()
+                .event("tool")
+                .data(toJson(payload))
                 .build();
     }
 

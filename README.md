@@ -21,7 +21,6 @@ mvn spring-boot:run
 | `scripts/` | 本地运行、外部配置准备与集成测试辅助脚本 |
 | `perf/` | JMeter 压测脚本与结果 |
 | `rag-eval/` | RAG 检索效果评测数据集与脚本 |
-| `sql/` | 早期手工建表脚本，仅供参考；实际表结构以 Flyway 迁移为准 |
 
 ## 后端包结构
 

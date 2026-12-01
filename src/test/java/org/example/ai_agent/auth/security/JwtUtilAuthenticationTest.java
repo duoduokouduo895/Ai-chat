@@ -12,6 +12,7 @@ import java.util.Date;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -31,7 +32,7 @@ class JwtUtilAuthenticationTest {
 
     @Test
     void parseAuthenticationClaims_shouldReturnTypedUserClaims() {
-        String token = jwtUtil.generateToken("alice", 42L, true);
+        String token = jwtUtil.generateToken("alice", 42L, true).value();
 
         JwtUtil.AuthenticationClaims claims = jwtUtil.parseAuthenticationClaims(token);
 
@@ -39,7 +40,18 @@ class JwtUtilAuthenticationTest {
         assertEquals("USER", claims.principalType());
         assertEquals(42L, claims.userId());
         assertTrue(claims.guest());
-        assertTrue(jwtUtil.isTokenValidForAuthentication(token));
+    }
+
+    @Test
+    void issuedAdminTokenCarriesTheClaimsUsedForRedisAndAuthentication() {
+        var issued = jwtUtil.generateAdminToken("operator", 7L);
+        var token = jwtUtil.parseForRefresh(issued.value());
+        assertEquals(issued.jti(), token.authentication().jti());
+        assertEquals(7L, token.authentication().adminId());
+        assertEquals("ADMIN", token.authentication().principalType());
+        assertFalse(token.authentication().guest());
+        assertEquals(issued.expirationMillis(), token.signedClaims().getExpiration().getTime());
+        assertEquals("ROLE_ADMIN", token.signedClaims().get("role"));
     }
 
     @Test
@@ -67,7 +79,8 @@ class JwtUtilAuthenticationTest {
                 () -> jwtUtil.parseAuthenticationClaims(missingPrincipalType));
         assertThrows(JwtUtil.InvalidAuthenticationTokenException.class,
                 () -> jwtUtil.parseAuthenticationClaims(invalidSignature));
-        assertFalse(jwtUtil.isTokenValidForAuthentication(invalidSignature));
+        assertThrows(JwtUtil.InvalidAuthenticationTokenException.class,
+                () -> jwtUtil.parseForRefresh(invalidSignature));
     }
 
     @Test
@@ -84,18 +97,18 @@ class JwtUtilAuthenticationTest {
 
         assertThrows(JwtUtil.InvalidAuthenticationTokenException.class,
                 () -> jwtUtil.parseAuthenticationClaims(tokenWithoutExpiration));
-        assertFalse(jwtUtil.isTokenValidForAuthentication(tokenWithoutExpiration));
     }
 
     @Test
-    void parseAuthenticationClaims_shouldRejectExpiredTokenWhileLegacyGetterKeepsRefreshClaims() {
+    void expiredTokenWithinRefreshWindowCanRotateButCannotAuthenticate() {
         SecretKey key = Keys.hmacShaKeyFor("jwt-test-secret-with-at-least-256-bits".getBytes(StandardCharsets.UTF_8));
         String expiredToken = Jwts.builder()
                 .id("jti-expired")
                 .subject("alice")
                 .claim("principalType", "USER")
                 .claim("userId", 42L)
-                .claim("isGuest", false)
+                .claim("isGuest", true)
+                .claim("customClaim", "legacy-value")
                 .issuedAt(new Date(System.currentTimeMillis() - 120_000))
                 .expiration(new Date(System.currentTimeMillis() - 60_000))
                 .signWith(key)
@@ -103,7 +116,35 @@ class JwtUtilAuthenticationTest {
 
         assertThrows(JwtUtil.InvalidAuthenticationTokenException.class,
                 () -> jwtUtil.parseAuthenticationClaims(expiredToken));
-        assertFalse(jwtUtil.isTokenValidForAuthentication(expiredToken));
         assertEquals(42L, jwtUtil.getUserIdFromToken(expiredToken));
+
+        var oldToken = jwtUtil.parseForRefresh(expiredToken);
+        assertTrue(jwtUtil.isInRefreshWindow(oldToken));
+        var refreshed = jwtUtil.refreshToken(oldToken);
+        var newClaims = jwtUtil.parseAuthenticationClaims(refreshed.value());
+        assertNotEquals(oldToken.authentication().jti(), newClaims.jti());
+        assertEquals(refreshed.jti(), newClaims.jti());
+        assertEquals(42L, newClaims.userId());
+        assertTrue(newClaims.guest());
+        var signedClaims = jwtUtil.parseForRefresh(refreshed.value()).signedClaims();
+        assertEquals(refreshed.expirationMillis(), signedClaims.getExpiration().getTime());
+        assertEquals("legacy-value", signedClaims.get("customClaim"));
+    }
+
+    @Test
+    void signedTokenPastRefreshWindowCannotRotate() {
+        SecretKey key = Keys.hmacShaKeyFor("jwt-test-secret-with-at-least-256-bits".getBytes(StandardCharsets.UTF_8));
+        String token = Jwts.builder()
+                .id("old-jti")
+                .subject("alice")
+                .claim("principalType", "USER")
+                .claim("userId", 42L)
+                .expiration(new Date(System.currentTimeMillis() - 600_000))
+                .signWith(key)
+                .compact();
+
+        var claims = jwtUtil.parseForRefresh(token);
+        assertFalse(jwtUtil.isInRefreshWindow(claims));
+        assertThrows(JwtUtil.InvalidAuthenticationTokenException.class, () -> jwtUtil.refreshToken(claims));
     }
 }

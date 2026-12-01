@@ -22,6 +22,18 @@ class ChatModelRoutingPolicyTest {
     }
 
     @Test
+    void agentModeKeepsRequestedToolCapableModel() {
+        ChatModelRoutingPolicy policy = new ChatModelRoutingPolicy("chat-reasoning");
+        ChatRequest request = ChatRequest.builder()
+                .model("chat-fast")
+                .knowledgeBaseIds(List.of(7L))
+                .agentMode(true)
+                .build();
+
+        assertEquals("chat-fast", policy.resolve(request));
+    }
+
+    @Test
     void normalChatKeepsTheRequestedModel() {
         ChatModelRoutingPolicy policy = new ChatModelRoutingPolicy("chat-reasoning");
         ChatRequest request = ChatRequest.builder().model("chat-fast").build();

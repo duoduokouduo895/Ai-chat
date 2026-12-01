@@ -12,10 +12,6 @@ export function getAdminUserConversations(userId, params) {
   return http.get(`/admin/users/${userId}/conversations`, { params })
 }
 
-export function getAdminUserDocuments(userId, params) {
-  return http.get(`/admin/users/${userId}/documents`, { params })
-}
-
 export function getAdminUserKnowledgeBases(userId, params) {
   return http.get(`/admin/users/${userId}/knowledge-bases`, { params })
 }

@@ -1,17 +1,22 @@
 package org.example.ai_agent.chat.assistant;
 
 import dev.langchain4j.service.AiServices;
+import io.micrometer.core.instrument.MeterRegistry;
 import org.example.ai_agent.chat.dto.ChatRequest;
-import org.example.ai_agent.document.service.DocumentService;
-import org.example.ai_agent.knowledge.service.KnowledgeBaseService;
+import org.example.ai_agent.chat.memory.ChatMemoryProvider;
 import org.example.ai_agent.chat.memory.ConversationMemoryBlock;
 import org.example.ai_agent.chat.memory.ConversationMemoryService;
-import org.example.ai_agent.chat.memory.ChatMemoryProvider;
+import org.example.ai_agent.document.service.DocumentService;
+import org.example.ai_agent.knowledge.service.HybridRetrievalService;
+import org.example.ai_agent.knowledge.service.KnowledgeBaseService;
 import org.example.ai_agent.llm.AiModelRegistry;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 /**
  * 创建带有会话级上下文的 AI Service 代理。
+ * 支持确定性 Fast RAG（无工具直推）与受控 Agent 模式（限步工具调用 + 轨迹回传）。
  */
 @Service
 public class GeneralAssistantFactory {
@@ -21,40 +26,69 @@ public class GeneralAssistantFactory {
     private final KnowledgeBaseService knowledgeBaseService;
     private final DocumentService documentService;
     private final ConversationMemoryService conversationMemory;
+    private final HybridRetrievalService hybridRetrievalService;
+    private final MeterRegistry meterRegistry;
+    private final int maxToolCalls;
 
     public GeneralAssistantFactory(AiModelRegistry aiModelRegistry,
                                    ChatMemoryProvider chatMemoryProvider,
                                    KnowledgeBaseService knowledgeBaseService,
                                    DocumentService documentService,
                                    ConversationMemoryService conversationMemory) {
+        this(aiModelRegistry, chatMemoryProvider, knowledgeBaseService, documentService,
+                conversationMemory, null, null, 4);
+    }
+
+    @Autowired
+    public GeneralAssistantFactory(AiModelRegistry aiModelRegistry,
+                                   ChatMemoryProvider chatMemoryProvider,
+                                   KnowledgeBaseService knowledgeBaseService,
+                                   DocumentService documentService,
+                                   ConversationMemoryService conversationMemory,
+                                   @Autowired(required = false) HybridRetrievalService hybridRetrievalService,
+                                   @Autowired(required = false) MeterRegistry meterRegistry,
+                                   @Value("${assistant.agent.max-tool-calls:4}") int maxToolCalls) {
         this.aiModelRegistry = aiModelRegistry;
         this.chatMemoryProvider = chatMemoryProvider;
         this.knowledgeBaseService = knowledgeBaseService;
         this.documentService = documentService;
         this.conversationMemory = conversationMemory;
+        this.hybridRetrievalService = hybridRetrievalService;
+        this.meterRegistry = meterRegistry;
+        this.maxToolCalls = Math.max(1, maxToolCalls);
     }
 
     public GeneralAssistant createAssistant(ChatRequest chatRequest) {
         String effectiveModelId = normalizeModelId(chatRequest.getEffectiveModelId());
-        if (chatRequest.isRagMode()) {
-            // RAG 上下文已经由 AssistantInputBuilder 完成检索并写入提示词。
-            // 再暴露知识库工具不仅重复检索，还会让部分 OpenAI-compatible
-            // 流式模型把工具协议标记当作普通文本输出。
-            return createAssistant(effectiveModelId, null, chatRequest);
+        if (chatRequest.isRagMode() && !chatRequest.isAgentMode()) {
+            // 确定性 Fast RAG 上下文已由 AssistantInputBuilder 完成检索并写入提示词。
+            // 关闭工具既避免重复检索，也防止部分 OpenAI-compatible 流式模型输出协议标记。
+            return createAssistant(effectiveModelId, null, null, chatRequest);
         }
 
+        AgentToolGuard guard = new AgentToolGuard(
+                maxToolCalls,
+                chatRequest.getToolEventListener(),
+                meterRegistry
+        );
         KnowledgeAssistantToolGateway toolGateway = new KnowledgeAssistantToolGateway(
                 chatRequest.getUserId(),
                 chatRequest.isAdminRequest(),
                 chatRequest.getKnowledgeBaseIds(),
                 knowledgeBaseService,
-                documentService
+                documentService,
+                hybridRetrievalService,
+                chatRequest.getMaxRetrievedDocs() != null ? chatRequest.getMaxRetrievedDocs() : 5,
+                chatRequest.getMinSimilarity() != null ? chatRequest.getMinSimilarity() : 0.3D
         );
-        KnowledgeAssistantTools knowledgeTools = new KnowledgeAssistantTools(toolGateway);
-        return createAssistant(effectiveModelId, knowledgeTools, chatRequest);
+        KnowledgeAssistantTools knowledgeTools = new KnowledgeAssistantTools(toolGateway, guard);
+        return createAssistant(effectiveModelId, knowledgeTools, guard, chatRequest);
     }
 
-    private GeneralAssistant createAssistant(String modelId, KnowledgeAssistantTools knowledgeTools, ChatRequest request) {
+    private GeneralAssistant createAssistant(String modelId,
+                                             KnowledgeAssistantTools knowledgeTools,
+                                             AgentToolGuard guard,
+                                             ChatRequest request) {
         // Keep the system prompt ahead of history; by default it is appended after pre-loaded turns.
         var memory = dev.langchain4j.memory.chat.MessageWindowChatMemory.builder()
                 .maxMessages(Math.max(256, (request.getContextTurns() == null ? 0 : request.getContextTurns().size() * 2) + 64))
@@ -79,7 +113,8 @@ public class GeneralAssistantFactory {
                         request.getResolvedInputBudgetTokens(), request.getResolvedTokenEstimatorModel()))
                 .chatMemoryProvider(memoryProvider);
         if (knowledgeTools != null && request.isHistoryRecallAvailable()) {
-            builder.tools(knowledgeTools, new ConversationHistoryTools(request.getConversationId(), conversationMemory));
+            builder.tools(knowledgeTools, new ConversationHistoryTools(
+                    request.getConversationId(), conversationMemory, guard));
         } else if (knowledgeTools != null) {
             builder.tools(knowledgeTools);
         }

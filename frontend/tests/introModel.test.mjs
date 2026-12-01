@@ -173,7 +173,7 @@ console.log('intro_model_test=PASS session, timeline, skip, spring, disperse, fr
   const c90 = countInside(90);
   assertR.ok(c0 > 80 && c30 > 80 && c90 > 80, `central coverage persists c0=${c0} c30=${c30} c90=${c90}`);
 
-  for (const [w, h, minCols, budget] of [[1440, 900, 80, 7200], [390, 844, 40, 3000], [1920, 1080, 90, 7200]]) {
+  for (const [w, h, minCols, budget] of [[1440, 900, 70, 4800], [390, 844, 30, 2500], [1920, 1080, 85, 4800]]) {
     const g = r.introGridMetrics(w, h, 0);
     assertR.ok(g.count <= budget, `budget ${w}x${h} count=${g.count}`);
     assertR.ok(g.cols >= minCols, `cols ${g.cols} at ${w}`);

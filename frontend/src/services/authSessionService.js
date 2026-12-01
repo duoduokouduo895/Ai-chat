@@ -1,13 +1,57 @@
+import { reactive } from 'vue';
 import {
   clearSessionState,
   getToken,
+  isGuest as readIsGuest,
+  isLoggedIn as readIsLoggedIn,
   setToken
 } from './sessionStore.mjs';
 
 const REFRESHED_TOKEN_HEADER = 'x-refreshed-token';
 
+let sessionEpoch = 0;
+let authReadyPromise = null;
+let resolveAuthReady = null;
+
+export const reactiveSession = reactive({
+  epoch: 0,
+  isLoggedIn: readIsLoggedIn(),
+  isGuest: readIsGuest()
+});
+
+export const getSessionEpoch = () => sessionEpoch;
+
+export const markAuthReady = (success) => {
+  reactiveSession.isLoggedIn = readIsLoggedIn();
+  reactiveSession.isGuest = readIsGuest();
+  const resolve = resolveAuthReady;
+  authReadyPromise = null;
+  resolveAuthReady = null;
+  resolve?.(success);
+};
+
+export const bumpSessionEpoch = () => {
+  sessionEpoch++;
+  reactiveSession.epoch = sessionEpoch;
+  // Resolve existing waiters before a new session starts using a fresh gate.
+  markAuthReady(readIsLoggedIn());
+};
+
+export const getAuthReadyPromise = () => {
+  if (readIsLoggedIn()) {
+    return Promise.resolve(true);
+  }
+  if (!authReadyPromise) {
+    authReadyPromise = new Promise((resolve) => {
+      resolveAuthReady = resolve;
+    });
+  }
+  return authReadyPromise;
+};
+
 const clearSession = () => {
   clearSessionState();
+  bumpSessionEpoch();
 };
 
 const clearGuestSession = async () => {

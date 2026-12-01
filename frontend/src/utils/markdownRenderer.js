@@ -1,7 +1,7 @@
 // 按需加载：marked、highlight.js、DOMPurify 及代码主题样式只在需要渲染 AI 回复时下载
 import DOMPurify from 'dompurify';
 import 'highlight.js/styles/atom-one-dark.css';
-import { renderMarkdownBlocks } from './markdownBlocks.mjs';
+import { createMarkdownBlockRenderer } from './markdownBlocks.mjs';
 
 function isSafeUrl(value) {
   const normalized = value.trim().toLowerCase();
@@ -31,11 +31,10 @@ const SANITIZE_OPTIONS = {
     'h6', 'hr', 'li', 'ol', 'p', 'pre', 'span', 'strong', 'table', 'tbody', 'td', 'th',
     'thead', 'tr', 'ul'
   ],
-  ALLOWED_ATTR: ['class', 'data-copy-code', 'href', 'rel', 'target', 'type'],
+  ALLOWED_ATTR: ['aria-label', 'class', 'data-citation-index', 'data-copy-code', 'href', 'rel', 'target', 'type'],
   FORBID_ATTR: [/^on/i]
 };
 
-/** 渲染并消毒 Markdown，按顶层块返回 HTML 字符串数组 */
-export function renderSafeMarkdownBlocks(text) {
-  return renderMarkdownBlocks(text).map((html) => DOMPurify.sanitize(html, SANITIZE_OPTIONS));
-}
+export const renderSafeMarkdownBlocks = createMarkdownBlockRenderer(
+  (html) => DOMPurify.sanitize(html, SANITIZE_OPTIONS)
+);

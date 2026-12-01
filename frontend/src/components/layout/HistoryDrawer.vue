@@ -62,40 +62,45 @@ defineEmits(['close', 'new-conversation', 'open-conversation', 'delete-conversat
 </script>
 
 <style scoped>
-/* 外层只负责让出宽度，内容面板固定宽度并用 transform 滑入，避免内部文字随宽度重排 */
+/* 覆盖式定位滑出，不再通过 flex-basis 挤压主聊天区宽度，避免文字和代码块重新折行排版 */
 .history-drawer {
   --drawer-ease: cubic-bezier(0.22, 1, 0.36, 1);
-  flex: 0 0 0;
+  bottom: 0;
   height: 100dvh;
+  left: var(--activity-rail-width);
   overflow: hidden;
   pointer-events: none;
-  transition: flex-basis 200ms cubic-bezier(0.4, 0, 1, 1), visibility 0s linear 200ms;
+  position: absolute;
+  top: 0;
+  transition: visibility 0s linear 200ms;
   visibility: hidden;
+  width: var(--history-drawer-width);
+  z-index: 30;
 }
 
 .history-drawer.open {
-  flex-basis: var(--history-drawer-width);
   pointer-events: auto;
-  transition: flex-basis 280ms var(--drawer-ease), visibility 0s;
+  transition: visibility 0s;
   visibility: visible;
 }
 
 .drawer-panel {
   background: var(--surface-1);
   border-right: 1px solid var(--border-subtle);
+  box-shadow: 6px 0 24px color-mix(in srgb, #000 35%, transparent);
   display: flex;
   flex-direction: column;
   height: 100%;
   opacity: 0;
-  transform: translateX(-24px);
+  transform: translateX(-100%);
   transition: opacity 140ms linear, transform 200ms cubic-bezier(0.4, 0, 1, 1);
   width: var(--history-drawer-width);
 }
 
 .history-drawer.open .drawer-panel {
   opacity: 1;
-  transform: none;
-  transition: opacity 200ms linear 60ms, transform 280ms var(--drawer-ease);
+  transform: translateX(0);
+  transition: opacity 200ms linear 40ms, transform 260ms var(--drawer-ease);
 }
 
 .drawer-header {
@@ -131,6 +136,7 @@ h2 {
   display: inline-flex;
   height: 44px;
   justify-content: center;
+  transition: background var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast);
   width: 44px;
 }
 
@@ -191,6 +197,7 @@ h2 {
   border: 1px solid transparent;
   border-radius: var(--border-radius-md);
   display: flex;
+  transition: background var(--transition-fast), border-color var(--transition-fast);
 }
 
 .conversation-row:hover {

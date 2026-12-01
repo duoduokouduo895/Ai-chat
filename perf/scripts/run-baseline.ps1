@@ -1,4 +1,4 @@
-param(
+﻿param(
     [string]$Scenarios = "me,conversation,search,knowledge-list",
     [string]$Threads = "1,5,10",
     [ValidateRange(1, 3600)][int]$RampSeconds = 30,
@@ -59,7 +59,7 @@ foreach ($scenario in $scenarioValues) {
             throw "错误率超过 1%，停止升压: $scenario"
         }
 
-        $health = Invoke-PerfRequest -Uri "$baseUrl/actuator/health"
+        $health = Invoke-PerfRequest -Uri (Get-PerfHealthUrl)
         if ($health.status -ne "UP") {
             throw "服务健康状态异常，停止升压: $($health.status)"
         }

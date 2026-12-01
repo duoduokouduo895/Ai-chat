@@ -84,8 +84,12 @@ const handleHistorySelected = (query) => {
   executeSearch();
 };
 
+let searchSeq = 0;
+
 const executeSearch = async () => {
-  if (!searchQuery.value.trim()) return;
+  const query = searchQuery.value.trim();
+  if (!query) return;
+  const currentSeq = ++searchSeq;
   loading.value = true;
   hasSearched.value = true;
   searchError.value = '';
@@ -93,13 +97,15 @@ const executeSearch = async () => {
 
   try {
     const response = await SearchApiService.search({
-      query: searchQuery.value,
+      query,
       startDate: filters.startTime,
       endDate: filters.endTime,
       models: filters.model ? [filters.model] : [],
       minMessages: filters.minMessageCount,
       maxMessages: filters.maxMessageCount
     }, currentPage.value - 1, 10);
+
+    if (currentSeq !== searchSeq) return;
 
     if (Array.isArray(response)) {
       searchResults.value = response;
@@ -116,15 +122,18 @@ const executeSearch = async () => {
     }
 
     searchTime.value = Date.now() - startedAt;
-    await SearchApiService.recordSearchHistory(searchQuery.value, 'unified').catch(() => {});
+    await SearchApiService.recordSearchHistory(query, 'unified').catch(() => {});
     await historyRef.value?.refresh();
   } catch (error) {
+    if (currentSeq !== searchSeq) return;
     searchError.value = error.response?.data?.message || error.message || '搜索失败，请稍后重试';
     searchResults.value = [];
     totalResults.value = 0;
     totalPages.value = 0;
   } finally {
-    loading.value = false;
+    if (currentSeq === searchSeq) {
+      loading.value = false;
+    }
   }
 };
 

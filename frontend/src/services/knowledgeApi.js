@@ -1,44 +1,81 @@
-import apiClient from './apiClient.js'
+import apiClient from './apiClient.js';
+import { getSessionEpoch } from './authSessionService.js';
 
-const KNOWLEDGE_BASE_CACHE_TTL_MS = 30_000
-let knowledgeBaseCache = null
-let uploadCapabilitiesCache = null
+const KNOWLEDGE_BASE_CACHE_TTL_MS = 30_000;
+let knowledgeBaseCache = null;
+let uploadCapabilitiesCache = null;
+let cacheVersion = 0;
+const inFlightBasesRequests = new Map();
 
 const normalizeParams = (params = {}) => {
-  const normalized = { ...params }
-  delete normalized._t
-  delete normalized.noCache
-  return normalized
-}
+  const normalized = { ...params };
+  delete normalized._t;
+  delete normalized.noCache;
+  return normalized;
+};
 
-const cacheKeyFor = (params = {}) => JSON.stringify(normalizeParams(params))
+const cacheKeyFor = (params = {}) => JSON.stringify(normalizeParams(params));
 
-const isKnowledgeBaseCacheFresh = (key) => (
+const isKnowledgeBaseCacheFresh = (key, epoch) => (
   knowledgeBaseCache &&
+  knowledgeBaseCache.sessionEpoch === epoch &&
   knowledgeBaseCache.key === key &&
   Date.now() - knowledgeBaseCache.createdAt < KNOWLEDGE_BASE_CACHE_TTL_MS
-)
+);
 
 export const knowledgeApiService = {
   // 获取知识库列表
   async getKnowledgeBases(params = {}) {
-    const cacheKey = cacheKeyFor(params)
-    if (!params.noCache && isKnowledgeBaseCacheFresh(cacheKey)) {
-      return knowledgeBaseCache.response
+    const epoch = getSessionEpoch();
+    const version = cacheVersion;
+    const cacheKey = cacheKeyFor(params);
+    const inFlightKey = `${epoch}::${version}::${cacheKey}`;
+
+    if (!params.noCache && isKnowledgeBaseCacheFresh(cacheKey, epoch)) {
+      return knowledgeBaseCache.response;
     }
-    const response = await apiClient.get('/knowledge/bases', { params })
-    if (!params.noCache) {
-      knowledgeBaseCache = {
-        key: cacheKey,
-        response,
-        createdAt: Date.now()
+
+    if (!params.noCache && inFlightBasesRequests.has(inFlightKey)) {
+      return inFlightBasesRequests.get(inFlightKey);
+    }
+
+    const requestPromise = (async () => {
+      try {
+        const response = await apiClient.get('/knowledge/bases', { params });
+        if (epoch !== getSessionEpoch()) {
+          return { data: [] };
+        }
+        // A mutation invalidated this response; join a request for the latest cache version.
+        if (version !== cacheVersion) {
+          return this.getKnowledgeBases(params);
+        }
+        if (!params.noCache) {
+          knowledgeBaseCache = {
+            sessionEpoch: epoch,
+            key: cacheKey,
+            response,
+            createdAt: Date.now()
+          };
+        }
+        return response;
+      } finally {
+        if (inFlightBasesRequests.get(inFlightKey) === requestPromise) {
+          inFlightBasesRequests.delete(inFlightKey);
+        }
       }
+    })();
+
+    if (!params.noCache) {
+      inFlightBasesRequests.set(inFlightKey, requestPromise);
     }
-    return response
+
+    return requestPromise;
   },
 
   invalidateKnowledgeBaseCache() {
-    knowledgeBaseCache = null
+    cacheVersion++;
+    knowledgeBaseCache = null;
+    inFlightBasesRequests.clear();
   },
 
   async getDocumentUploadCapabilities({ force = false } = {}) {

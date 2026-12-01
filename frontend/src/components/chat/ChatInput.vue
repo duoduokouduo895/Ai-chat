@@ -23,6 +23,16 @@
           v-model="knowledgeBaseIds"
           @mode-change="$emit('mode-change', $event)"
         />
+        <button
+          class="agent-toggle"
+          :class="{ active: localAgentMode }"
+          type="button"
+          :aria-pressed="localAgentMode"
+          title="启用受控 Agent 模式：允许模型自主多步检索知识库与历史归档"
+          @click="toggleAgentMode"
+        >
+          Agent
+        </button>
       </div>
 
       <div class="composer-actions">
@@ -54,7 +64,7 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import ModelPills from './ModelPills.vue';
 import KnowledgeSelector from '../knowledge/KnowledgeSelector.vue';
 import { createDecryptPlayback } from '../intro/introModel.mjs';
@@ -66,6 +76,7 @@ const props = defineProps({
   availableModels: { type: Array, default: () => [] },
   isLoading: { type: Boolean, default: false },
   selectedKnowledgeBaseIds: { type: Array, default: () => [] },
+  agentMode: { type: Boolean, default: false },
   immersive: { type: Boolean, default: false }
 });
 
@@ -73,6 +84,7 @@ const emit = defineEmits([
   'update:message',
   'update:selectedModel',
   'update:selectedKnowledgeBaseIds',
+  'update:agentMode',
   'send',
   'clear',
   'mode-change',
@@ -129,7 +141,43 @@ watch(() => props.message, (value) => {
   if (String(value || '').trim()) stopPlaceholder(true);
 });
 
-onBeforeUnmount(() => stopPlaceholder(false));
+const supportsFieldSizing = typeof CSS !== 'undefined' && Boolean(CSS.supports?.('field-sizing', 'content'));
+
+const adjustHeightFallback = () => {
+  if (supportsFieldSizing) return;
+  nextTick(() => {
+    const el = textareaRef.value;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 180)}px`;
+  });
+};
+
+let resizeObserver = null;
+let lastObservedWidth = 0;
+
+onMounted(() => {
+  if (supportsFieldSizing) return;
+  const el = textareaRef.value;
+  if (!el || typeof ResizeObserver === 'undefined') return;
+  lastObservedWidth = Math.round(el.getBoundingClientRect().width);
+  resizeObserver = new ResizeObserver((entries) => {
+    const entry = entries[0];
+    if (!entry) return;
+    const newWidth = Math.round(entry.contentRect.width);
+    if (lastObservedWidth && newWidth !== lastObservedWidth) {
+      adjustHeightFallback();
+    }
+    lastObservedWidth = newWidth;
+  });
+  resizeObserver.observe(el);
+});
+
+onBeforeUnmount(() => {
+  stopPlaceholder(false);
+  resizeObserver?.disconnect();
+  resizeObserver = null;
+});
 
 const localMessage = computed({
   get: () => props.message,
@@ -141,9 +189,18 @@ const localSelectedModel = computed({
   set: (value) => emit('update:selectedModel', value)
 });
 
+const localAgentMode = computed({
+  get: () => props.agentMode,
+  set: (value) => emit('update:agentMode', value)
+});
+
+const toggleAgentMode = () => {
+  localAgentMode.value = !localAgentMode.value;
+};
+
 const handleSend = () => {
   if (!localMessage.value.trim() || props.isLoading) return;
-  emit('send', localMessage.value.trim(), localSelectedModel.value, knowledgeBaseIds.value);
+  emit('send', localMessage.value.trim(), localSelectedModel.value, knowledgeBaseIds.value, localAgentMode.value);
 };
 
 const handleEnterKey = (event) => {
@@ -152,25 +209,7 @@ const handleEnterKey = (event) => {
   handleSend();
 };
 
-const adjustHeight = () => {
-  nextTick(() => {
-    const el = textareaRef.value;
-    if (!el) return;
-    // 先关闭过渡量出目标高度，再从当前高度过渡过去；直接从 auto 设值无法产生过渡
-    const from = el.offsetHeight;
-    el.style.transition = 'none';
-    el.style.height = 'auto';
-    const target = Math.min(el.scrollHeight, 180);
-    el.style.height = `${from}px`;
-    void el.offsetHeight;
-    el.style.transition = '';
-    if (target !== from) {
-      el.style.height = `${target}px`;
-    }
-  });
-};
-
-watch(localMessage, adjustHeight);
+watch(localMessage, adjustHeightFallback, { flush: 'post' });
 watch(knowledgeBaseIds, (value) => emit('update:selectedKnowledgeBaseIds', value), { deep: true });
 </script>
 
@@ -199,6 +238,7 @@ watch(knowledgeBaseIds, (value) => emit('update:selectedKnowledgeBaseIds', value
   border: 0;
   color: var(--text-primary);
   display: block;
+  field-sizing: content;
   font: inherit;
   font-size: var(--font-size-base);
   line-height: 1.6;
@@ -207,7 +247,6 @@ watch(knowledgeBaseIds, (value) => emit('update:selectedKnowledgeBaseIds', value
   outline: none;
   padding: 2px 4px 10px;
   resize: none;
-  transition: height 140ms cubic-bezier(0.22, 1, 0.36, 1);
   width: 100%;
 }
 
@@ -235,6 +274,32 @@ watch(knowledgeBaseIds, (value) => emit('update:selectedKnowledgeBaseIds', value
 
 .composer-actions {
   gap: 6px;
+}
+
+.agent-toggle {
+  align-items: center;
+  background: transparent;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--border-radius-md);
+  color: var(--text-secondary);
+  cursor: pointer;
+  display: inline-flex;
+  font: inherit;
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
+  min-height: 36px;
+  padding: 0 10px;
+}
+
+.agent-toggle:hover {
+  background: var(--surface-3);
+  color: var(--text-primary);
+}
+
+.agent-toggle.active {
+  background: var(--accent-soft);
+  border-color: var(--border-strong);
+  color: var(--text-primary);
 }
 
 .quiet-action,

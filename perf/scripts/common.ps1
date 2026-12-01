@@ -1,4 +1,4 @@
-Set-StrictMode -Version Latest
+﻿Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
 function Get-PerfBaseUrl {
@@ -6,6 +6,13 @@ function Get-PerfBaseUrl {
         return $env:PERF_BASE_URL.TrimEnd("/")
     }
     return "http://127.0.0.1:8080"
+}
+
+function Get-PerfHealthUrl {
+    if ($env:PERF_HEALTH_URL) {
+        return $env:PERF_HEALTH_URL.TrimEnd("/")
+    }
+    return "$(Get-PerfBaseUrl)/actuator/health"
 }
 
 function Get-PerfAdminHeaders {

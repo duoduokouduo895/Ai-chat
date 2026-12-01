@@ -249,6 +249,7 @@ onBeforeUnmount(() => {
   font-family: var(--font-family);
   height: 100dvh;
   overflow: hidden;
+  position: relative;
 }
 
 .ai-platform:focus { outline: none; }

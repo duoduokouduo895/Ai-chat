@@ -1,23 +1,27 @@
 import { useRouter } from 'vue-router';
 import { alertDialog, notify } from '@/services/feedback.mjs';
+import authSessionService, { getAuthReadyPromise } from '@/services/authSessionService.js';
 import {
-  clearSessionState,
   getGuestMessageCount,
   incrementGuestMessageCount,
-  isGuest
+  isGuest,
+  isLoggedIn
 } from '@/services/sessionStore.mjs';
 
 export function useGuestMessageGate() {
   const router = useRouter();
 
   const redirectToLogin = () => {
-    clearSessionState();
+    authSessionService.clearSession();
     router.push('/login').catch(() => {
       window.location.href = '/login';
     });
   };
 
-  const canSendMessage = (knowledgeBaseIds = []) => {
+  const canSendMessage = async (knowledgeBaseIds = []) => {
+    const ready = await getAuthReadyPromise();
+    if (!ready || !isLoggedIn()) return false;
+
     if (!isGuest()) {
       return true;
     }

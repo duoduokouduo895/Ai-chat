@@ -1,21 +1,64 @@
 package org.example.ai_agent.knowledge.service;
 
 import dev.langchain4j.data.embedding.Embedding;
+import dev.langchain4j.data.document.Metadata;
 import dev.langchain4j.data.segment.TextSegment;
+import dev.langchain4j.store.embedding.EmbeddingMatch;
+import dev.langchain4j.store.embedding.EmbeddingSearchResult;
 import dev.langchain4j.store.embedding.EmbeddingStore;
 import org.example.ai_agent.llm.AiModelRegistry;
 import org.junit.jupiter.api.Test;
+import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
 
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.*;
 
 class EmbeddingServiceImplTest {
+    @Test
+    @SuppressWarnings("unchecked")
+    void searchKeepsScopeFiltersAndRechecksOnlyReturnedChunks() {
+        var registry = mock(EmbeddingStoreRegistry.class);
+        var activeChunks = mock(ActiveKnowledgeChunks.class);
+        EmbeddingStore<TextSegment> store = mock(EmbeddingStore.class);
+        var profile = new EmbeddingStoreRegistry.EmbeddingProfile("model", "v1", 2, "test-index", true);
+        var baseIds = List.of(1L, 2L);
+        var embedding = Embedding.from(new float[]{1, 0});
+        var current = TextSegment.from("current", Metadata.from(Map.of(
+                "knowledge_base_id", "1", "document_id", "8", "chunk_id", "10")));
+        var stale = TextSegment.from("stale", Metadata.from(Map.of(
+                "knowledge_base_id", "2", "document_id", "9", "chunk_id", "11")));
+        when(registry.requireProfile("model", "test-index")).thenReturn(profile);
+        when(registry.getStore(profile)).thenReturn(store);
+        when(activeChunks.ids(baseIds)).thenReturn(Mono.just(List.of(10L, 11L, 12L)));
+        when(store.search(any())).thenAnswer(invocation -> {
+            dev.langchain4j.store.embedding.EmbeddingSearchRequest request = invocation.getArgument(0);
+            assertTrue(request.filter().test(current.metadata()));
+            assertTrue(request.filter().test(stale.metadata()));
+            assertFalse(request.filter().test(Metadata.from(Map.of("knowledge_base_id", "3", "chunk_id", "10"))));
+            assertFalse(request.filter().test(Metadata.from(Map.of("knowledge_base_id", "1", "chunk_id", "99"))));
+            return new EmbeddingSearchResult<>(List.of(
+                    new EmbeddingMatch<>(0.95D, "stale", embedding, stale),
+                    new EmbeddingMatch<>(0.90D, "current", embedding, current)));
+        });
+        when(activeChunks.visibleCandidateIds(baseIds, List.of(11L, 10L))).thenReturn(Mono.just(Set.of(10L)));
+
+        var service = new EmbeddingServiceImpl(mock(AiModelRegistry.class), registry, activeChunks);
+        StepVerifier.create(service.searchSimilarEmbeddings(embedding, baseIds, 5, 0.7D, "model", "test-index"))
+                .assertNext(results -> assertEquals(List.of(10L), results.stream()
+                        .map(EmbeddingService.EmbeddingSearchResult::chunkId).toList()))
+                .verifyComplete();
+        verify(activeChunks).ids(baseIds);
+        verify(activeChunks).visibleCandidateIds(baseIds, List.of(11L, 10L));
+        verifyNoMoreInteractions(activeChunks);
+    }
+
     @Test
     @SuppressWarnings("unchecked")
     void retryAfterPartialExternalWriteReusesIdsAndPreservesSegments() {

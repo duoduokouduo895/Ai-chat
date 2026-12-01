@@ -2,9 +2,6 @@ package org.example.ai_agent.knowledge.service;
 
 import org.example.ai_agent.knowledge.dto.KnowledgeSearchDto;
 import org.example.ai_agent.knowledge.dto.KnowledgeSearchResultDto;
-import org.example.ai_agent.chat.dto.RagChatDto;
-import org.example.ai_agent.chat.dto.RagChatResponseDto;
-import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 /**
@@ -28,22 +25,6 @@ public interface RagService {
      */
     Mono<KnowledgeSearchResultDto> searchKnowledge(KnowledgeSearchDto searchRequest,
                                                    Long requesterUserId, boolean isAdmin);
-    
-    /**
-     * RAG对话 - 非流式
-     * 
-     * @param ragRequest RAG请求
-     * @return 对话响应
-     */
-    Mono<RagChatResponseDto> ragChat(RagChatDto ragRequest, Long requesterUserId, boolean isAdmin);
-    
-    /**
-     * RAG对话 - 流式
-     * 
-     * @param ragRequest RAG请求
-     * @return 流式响应
-     */
-    Flux<String> ragChatStream(RagChatDto ragRequest, Long requesterUserId, boolean isAdmin);
     
     /**
      * 获取问题的相关上下文

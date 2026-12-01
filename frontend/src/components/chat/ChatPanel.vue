@@ -1,5 +1,5 @@
 <template>
-  <section class="chat-panel">
+  <section class="chat-panel" :class="{ 'is-empty': isEmptyConversation }">
     <header class="chat-toolbar" data-intro="frame">
       <div data-intro="title" :data-intro-text="conversationTitle">
         <span class="toolbar-eyebrow"><DecryptText text="Chat" /></span>
@@ -16,24 +16,10 @@
         <span class="brand-wordmark" aria-hidden="true">dduo</span>
         <h1 data-intro="title" data-intro-text="Dduo AI-Chat"><DecryptText text="Dduo AI-Chat" /></h1>
         <p data-intro="title" data-intro-text="选择模型，开始一段新的对话。"><DecryptText text="选择模型，开始一段新的对话。" /></p>
-        <ChatInput
-          v-model:message="inputMessage"
-          v-model:selected-model="selectedModel"
-          v-model:selected-knowledge-base-ids="selectedKnowledgeBaseIds"
-          :available-models="availableModels"
-          :is-loading="isLoading"
-          immersive
-          @send="handleSendMessage"
-          @clear="$emit('clear-context')"
-          @mode-change="chatMode = $event"
-          @stop="$emit('stop-generation')"
-        />
-        <button class="intro-replay" type="button" @click="$emit('replay-intro')">重播开场 <span aria-hidden="true">↗</span></button>
       </div>
     </div>
 
-    <template v-else>
-      <div class="chat-scroll-area">
+    <div v-show="!isEmptyConversation" class="chat-scroll-area">
       <div ref="messageContainer" class="chat-messages custom-scroll" @scroll.passive="handleScroll"
         @wheel.passive="cancelAutoScroll" @touchstart.passive="cancelAutoScroll">
         <div class="message-column">
@@ -69,22 +55,28 @@
           {{ hasUnseenContent ? '有新内容' : '回到底部' }}
         </button>
       </Transition>
-      </div>
+    </div>
 
-      <footer class="chat-composer-area" data-intro="divider">
+    <footer class="chat-composer-area" :class="{ 'is-empty': isEmptyConversation }" data-intro="divider">
+      <div class="composer-container">
         <ChatInput
           v-model:message="inputMessage"
           v-model:selected-model="selectedModel"
           v-model:selected-knowledge-base-ids="selectedKnowledgeBaseIds"
+          v-model:agent-mode="agentMode"
           :available-models="availableModels"
-          :is-loading="isLoading"
+          :is-loading="isLoading || isSending"
+          :immersive="isEmptyConversation"
           @send="handleSendMessage"
           @clear="$emit('clear-context')"
           @mode-change="chatMode = $event"
           @stop="$emit('stop-generation')"
         />
-      </footer>
-    </template>
+        <button v-if="isEmptyConversation" class="intro-replay" type="button" @click="$emit('replay-intro')">
+          重播开场 <span aria-hidden="true">↗</span>
+        </button>
+      </div>
+    </footer>
   </section>
 </template>
 
@@ -114,11 +106,12 @@ const messageContainer = ref(null);
 const inputMessage = ref('');
 const selectedModel = ref('chat-fast');
 const selectedKnowledgeBaseIds = ref([]);
+const agentMode = ref(false);
 const chatMode = ref('normal');
 let scrollFrame = 0;
 
 const isEmptyConversation = computed(() => !props.isLoadingConversation && !props.loadError && props.messages.length === 0);
-const conversationTitle = computed(() => chatMode.value === 'rag' ? '知识库问答' : '新的对话');
+const conversationTitle = computed(() => agentMode.value ? 'Agent 协作问答' : chatMode.value === 'rag' ? '知识库问答' : '新的对话');
 
 watch(() => props.availableModels, (models) => {
   if (!models.length) return;
@@ -127,22 +120,32 @@ watch(() => props.availableModels, (models) => {
   }
 }, { immediate: true });
 
-const handleSendMessage = (message, model, knowledgeBaseIds) => {
-  if (!canSendMessage(knowledgeBaseIds)) {
-    return;
-  }
+const isSending = ref(false);
 
-  emit('send-message', {
-    message,
-    model,
-    conversationId: props.conversationId,
-    ...(knowledgeBaseIds?.length > 0 ? {
-      knowledgeBaseIds,
-      maxRetrievedDocs: 5,
-      minSimilarity: 0.3
-    } : {})
-  });
-  inputMessage.value = '';
+const handleSendMessage = async (message, model, knowledgeBaseIds, isAgentMode = false) => {
+  if (isSending.value) return;
+  isSending.value = true;
+  try {
+    const allowed = await canSendMessage(knowledgeBaseIds);
+    if (!allowed) {
+      return;
+    }
+
+    emit('send-message', {
+      message,
+      model,
+      conversationId: props.conversationId,
+      agentMode: Boolean(isAgentMode),
+      ...(knowledgeBaseIds?.length > 0 ? {
+        knowledgeBaseIds,
+        maxRetrievedDocs: 5,
+        minSimilarity: 0.3
+      } : {})
+    });
+    inputMessage.value = '';
+  } finally {
+    isSending.value = false;
+  }
 };
 
 // 距底部小于该值视为“贴底”，此时新内容会自动跟随滚动
@@ -205,17 +208,32 @@ let previousLength = props.messages.length;
 // 默认 pre 刷新的 watch 在渲染前更新该集合，因此无需响应式。
 const settledMessageIds = new Set(props.messages.map((message) => message.id));
 
-watch(() => props.messages, (messages, previous) => {
-  // 用户自己发出新消息，或整组消息被替换（切换/新建对话）时，总是回到底部
-  const replaced = messages !== previous;
-  if (replaced) {
-    settledMessageIds.clear();
-    messages.forEach((message) => settledMessageIds.add(message.id));
+watch(
+  () => {
+    const msgs = props.messages;
+    const last = msgs[msgs.length - 1];
+    return [
+      msgs,
+      msgs.length,
+      last?.id,
+      last?.text,
+      last?.status,
+      last?.completed,
+      last?.retrieval
+    ];
+  },
+  ([messages], [previous]) => {
+    // 用户自己发出新消息，或整组消息被替换（切换/新建对话）时，总是回到底部
+    const replaced = messages !== previous;
+    if (replaced) {
+      settledMessageIds.clear();
+      messages.forEach((message) => settledMessageIds.add(message.id));
+    }
+    const userJustSent = messages.slice(previousLength).some((message) => message.sender === 'user');
+    previousLength = messages.length;
+    scrollToBottom({ force: replaced || userJustSent });
   }
-  const userJustSent = messages.slice(previousLength).some((message) => message.sender === 'user');
-  previousLength = messages.length;
-  scrollToBottom({ force: replaced || userJustSent });
-}, { deep: true });
+);
 
 watch(() => [props.conversationId, props.isLoadingConversation], () => scrollToBottom({ force: true }));
 
@@ -294,15 +312,14 @@ onBeforeUnmount(() => {
 .empty-chat {
   align-items: flex-start;
   display: flex;
-  flex: 1;
+  flex: 0 0 auto;
   justify-content: center;
-  overflow-y: auto;
-  padding: 36px 20px 12vh;
+  margin-top: auto;
+  padding: 24px 20px 0;
 }
 
 .empty-chat-content {
-  margin-bottom: auto;
-  margin-top: auto;
+  margin: 0 auto;
   max-width: 780px;
   text-align: center;
   width: 100%;
@@ -437,6 +454,18 @@ onBeforeUnmount(() => {
 .chat-composer-area {
   border-top: 1px solid var(--border-subtle);
   padding: 14px 18px 18px;
+}
+
+.chat-composer-area.is-empty {
+  border-top: none;
+  margin-bottom: auto;
+  padding: 0 20px 8vh;
+}
+
+.composer-container {
+  margin: 0 auto;
+  max-width: 780px;
+  width: 100%;
 }
 
 @keyframes spin {

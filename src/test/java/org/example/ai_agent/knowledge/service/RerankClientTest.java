@@ -80,6 +80,25 @@ class RerankClientTest {
         assertEquals(List.of("first", "second"), client.applyScores(candidates,
                         "{\"results\":[]}", 2)
                 .stream().map(RetrievalCandidate::content).toList());
+        assertEquals(List.of("first", "second"), client.applyScores(candidates,
+                        "{\"results\":[{\"index\":\"0\",\"score\":\"not-a-number\"}]}", 2)
+                .stream().map(RetrievalCandidate::content).toList());
+    }
+
+    @Test
+    void applyScores_shouldDropCandidatesBelowMinScoreWithoutFallingBack() {
+        RerankClient thresholdClient = new RerankClient();
+        ReflectionTestUtils.setField(thresholdClient, "minScore", 0.5D);
+
+        List<RetrievalCandidate> filtered = thresholdClient.applyScores(candidates,
+                "{\"results\":[{\"index\":0,\"relevance_score\":0.82},{\"index\":1,\"relevance_score\":0.21}]}",
+                2);
+        assertEquals(List.of("first"), filtered.stream().map(RetrievalCandidate::content).toList());
+
+        List<RetrievalCandidate> allDropped = thresholdClient.applyScores(candidates,
+                "{\"results\":[{\"index\":0,\"relevance_score\":0.12},{\"index\":1,\"relevance_score\":0.21}]}",
+                2);
+        assertEquals(List.of(), allDropped);
     }
 
     private static RetrievalCandidate candidate(String content, double score) {

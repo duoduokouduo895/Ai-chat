@@ -1,5 +1,6 @@
 import {
   clamp, sculpturePose, evaluateSurfaceCell, introGridMetrics,
+  screenAxis, sculptureRadius, SURFACE_MAX_COVERAGE, radiusSlope, surfaceShade,
   stepSpring, applyCursorImpulse, stepSpringGlyph, springEdgeAlpha,
   createIntroTimeline, physicsSteps, createDisperseParticle, stepDisperseParticle,
   revealProgress, morphPoint, matchMorphTargets, morphArrive,
@@ -211,21 +212,39 @@ export function createAsciiIntroEngine({ canvas, getLayout, onPhase, onRevealSta
   function stepLattice(dt) {
     if (!lattice.length) seedLattice();
     const pose = sculpturePose(clock, pointerX());
+    const rowMetrics = new Array(latticeRows);
+    for (let r = 0; r < latticeRows; r++) {
+      const restY = (r + 0.5) * cellY;
+      const v = screenAxis(restY, height, pose);
+      const radius = sculptureRadius(v, pose);
+      const coverage = Math.min(radius * pose.radial, SURFACE_MAX_COVERAGE);
+      const slope = radiusSlope(v, pose);
+      rowMetrics[r] = { v, coverage, slope };
+    }
+
+    const cx = width / 2;
+    const halfW = Math.max(1, width * 0.5);
+
     for (let i = 0; i < lattice.length; i++) {
       const p = lattice[i];
       if (clock + 0.02 < p.appearAt) { p.alpha = 0; continue; }
-      const sample = evaluateSurfaceCell(p.restX, p.restY, width, height, pose);
+      const rm = rowMetrics[p.row];
+      const u = (p.restX - cx) / halfW;
+      const edge = (rm.coverage + 0.03 - Math.abs(u)) / 0.08;
+      const inside = edge > 0;
+      const light = surfaceShade(u, Math.max(rm.coverage, 1e-4), rm.slope, pose);
+
       p.targetX = p.restX;
       p.targetY = p.restY;
-      p.light = sample.light;
-      p.u = sample.u;
-      p.coverage = sample.coverage;
-      p.slope = sample.slope;
+      p.light = light;
+      p.u = u;
+      p.coverage = rm.coverage;
+      p.slope = rm.slope;
       p.turn = pose.turn;
       stepSpringGlyph(p, clock, latticeCols, latticeRows);
       stepSpring(p, dt, 20, 8);
       if (mouseActive) applyCursorImpulse(p, mousePx, mousePy, Math.min(width, height) * 0.14, 1600, dt);
-      const edgeA = sample.inside ? springEdgeAlpha(sample.u, sample.coverage, cellX, width) : 0;
+      const edgeA = inside ? springEdgeAlpha(u, rm.coverage, cellX, width) : 0;
       p.alpha += (edgeA - p.alpha) * Math.min(1, dt * 7);
     }
     return pose;

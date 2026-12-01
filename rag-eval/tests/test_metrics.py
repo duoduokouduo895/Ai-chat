@@ -55,5 +55,27 @@ class RetrievalMetricsTest(unittest.TestCase):
                     self.assertLessEqual(row[field], 1)
 
 
+import common
+
+class GenerationMetricsTest(unittest.TestCase):
+    def test_refusal_phrases_detect_missing_info_variants(self):
+        self.assertTrue(common.is_refusal("根据提供的参考资料，我没有找到关于会员续费的相关信息。"))
+        self.assertTrue(common.is_refusal("文档中未提及该配置项。"))
+        self.assertFalse(common.is_refusal("默认最小相似度为 0.3 [1]。"))
+
+    def test_citation_extraction_and_validity(self):
+        self.assertEqual([1, 2], common.extract_citations("系统支持混合检索 [1][2]，不匹配 [link](https://x)。"))
+        metrics = common.citation_metrics("依据 [1] 和越界 [5]", source_count=3)
+        self.assertEqual(2, metrics["citationCount"])
+        self.assertTrue(metrics["hasCitation"])
+        self.assertEqual(0.5, metrics["validCitationRate"])
+
+    def test_parse_judge_scores_accepts_wrapped_json_and_rejects_out_of_range(self):
+        parsed = common.parse_judge_scores('```json\n{"faithfulness": 0.9, "answerRelevancy": 0.85, "reason": "ok"}\n```')
+        self.assertEqual(0.9, parsed["faithfulness"])
+        self.assertEqual(0.85, parsed["answerRelevancy"])
+        self.assertIsNone(common.parse_judge_scores('{"faithfulness": 1.5, "answerRelevancy": 0.8}'))
+
+
 if __name__ == "__main__":
     unittest.main()

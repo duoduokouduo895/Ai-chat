@@ -2,8 +2,10 @@ package org.example.ai_agent.chat.assistant;
 
 import lombok.extern.slf4j.Slf4j;
 import org.example.ai_agent.document.dto.DocumentDto;
-import org.example.ai_agent.knowledge.dto.KnowledgeBaseDto;
 import org.example.ai_agent.document.service.DocumentService;
+import org.example.ai_agent.knowledge.domain.RetrievalOutcome;
+import org.example.ai_agent.knowledge.dto.KnowledgeBaseDto;
+import org.example.ai_agent.knowledge.service.HybridRetrievalService;
 import org.example.ai_agent.knowledge.service.KnowledgeBaseService;
 import reactor.core.publisher.Flux;
 
@@ -21,17 +23,35 @@ public class KnowledgeAssistantToolGateway {
     private final List<Long> selectedKnowledgeBaseIds;
     private final KnowledgeBaseService knowledgeBaseService;
     private final DocumentService documentService;
+    private final HybridRetrievalService hybridRetrievalService;
+    private final int maxRetrievedDocs;
+    private final double minSimilarity;
 
     public KnowledgeAssistantToolGateway(Long requesterUserId,
                                          boolean adminRequest,
                                          List<Long> selectedKnowledgeBaseIds,
                                          KnowledgeBaseService knowledgeBaseService,
                                          DocumentService documentService) {
+        this(requesterUserId, adminRequest, selectedKnowledgeBaseIds,
+                knowledgeBaseService, documentService, null, 5, 0.3D);
+    }
+
+    public KnowledgeAssistantToolGateway(Long requesterUserId,
+                                         boolean adminRequest,
+                                         List<Long> selectedKnowledgeBaseIds,
+                                         KnowledgeBaseService knowledgeBaseService,
+                                         DocumentService documentService,
+                                         HybridRetrievalService hybridRetrievalService,
+                                         int maxRetrievedDocs,
+                                         double minSimilarity) {
         this.requesterUserId = requesterUserId;
         this.adminRequest = adminRequest;
         this.selectedKnowledgeBaseIds = selectedKnowledgeBaseIds;
         this.knowledgeBaseService = knowledgeBaseService;
         this.documentService = documentService;
+        this.hybridRetrievalService = hybridRetrievalService;
+        this.maxRetrievedDocs = maxRetrievedDocs > 0 ? maxRetrievedDocs : 5;
+        this.minSimilarity = minSimilarity >= 0.0D ? minSimilarity : 0.3D;
     }
 
     public List<KnowledgeBaseDto> loadCandidateKnowledgeBases() {
@@ -70,5 +90,46 @@ public class KnowledgeAssistantToolGateway {
                     documentId, error.getClass().getSimpleName());
             return Optional.empty();
         }
+    }
+
+    public List<HybridRetrievalService.RetrievalCandidate> searchKnowledge(String query, Long knowledgeBaseId) {
+        if (hybridRetrievalService == null || query == null || query.isBlank()) {
+            return List.of();
+        }
+
+        List<Long> targetIds = resolveScopedKnowledgeBaseIds(knowledgeBaseId);
+        if (targetIds.isEmpty()) {
+            return List.of();
+        }
+
+        try {
+            RetrievalOutcome<HybridRetrievalService.RetrievalCandidate> outcome = hybridRetrievalService
+                    .retrieveDetailed(query.trim(), targetIds, maxRetrievedDocs, minSimilarity,
+                            requesterUserId, adminRequest)
+                    .blockOptional(TOOL_TIMEOUT)
+                    .orElse(null);
+            return outcome == null ? List.of() : outcome.candidates();
+        } catch (RuntimeException error) {
+            log.warn("Assistant 知识库检索工具失败: knowledgeBaseId={}, errorType={}",
+                    knowledgeBaseId, error.getClass().getSimpleName());
+            return List.of();
+        }
+    }
+
+    private List<Long> resolveScopedKnowledgeBaseIds(Long requestedId) {
+        if (selectedKnowledgeBaseIds != null && !selectedKnowledgeBaseIds.isEmpty()) {
+            if (requestedId != null && requestedId > 0) {
+                return selectedKnowledgeBaseIds.contains(requestedId) ? List.of(requestedId) : List.of();
+            }
+            return selectedKnowledgeBaseIds.stream().distinct().toList();
+        }
+        if (requestedId != null && requestedId > 0) {
+            return List.of(requestedId);
+        }
+        return loadCandidateKnowledgeBases().stream()
+                .map(KnowledgeBaseDto::getId)
+                .filter(id -> id != null && id > 0)
+                .distinct()
+                .toList();
     }
 }

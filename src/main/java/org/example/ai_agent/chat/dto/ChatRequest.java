@@ -47,6 +47,9 @@ public class ChatRequest {
     /** Un-summarized history is close to (or already over) the budget. */
     @JsonIgnore
     private boolean memoryCompactionDue;
+    /** Optional per-turn callback for streaming Agent tool execution events over SSE. */
+    @JsonIgnore
+    private java.util.function.Consumer<org.example.ai_agent.chat.domain.AgentToolEvent> toolEventListener;
 
     /**
      * 用户ID
@@ -167,6 +170,13 @@ public class ChatRequest {
     private Integer maxRetrievedDocs = 5;
     
     /**
+     * 是否启用受控 Agent 模式（允许模型自主多步调用知识库检索、状态查询与历史归档工具）。
+     * 默认 false，选中知识库时默认走低延迟确定性 Fast RAG。
+     */
+    @Builder.Default
+    private Boolean agentMode = false;
+
+    /**
      * 最小相似度
      * RAG模式下的参数，默认为0.3
      */
@@ -194,15 +204,6 @@ public class ChatRequest {
     }
     
     /**
-     * 检查是否需要创建新会话
-     * 
-     * @return 如果会话ID为空返回true，否则返回false
-     */
-    public boolean needsNewConversation() {
-        return conversationId == null;
-    }
-    
-    /**
      * 获取有效的模型ID（如果为空则返回默认值）
      * 
      * @return 模型ID或默认值
@@ -220,23 +221,11 @@ public class ChatRequest {
         return knowledgeBaseIds != null && !knowledgeBaseIds.isEmpty();
     }
 
+    public boolean isAgentMode() {
+        return Boolean.TRUE.equals(agentMode);
+    }
+
     public boolean isAdminRequest() {
         return Boolean.TRUE.equals(adminRequest);
-    }
-    
-    /**
-     * 转换为RagChatDto
-     * 
-     * @return RAG对话请求DTO
-     */
-    public RagChatDto toRagChatDto() {
-        RagChatDto ragDto = new RagChatDto();
-        ragDto.setQuestion(this.getTrimmedMessage());
-        ragDto.setKnowledgeBaseIds(this.knowledgeBaseIds);
-        ragDto.setModelId(this.getEffectiveModelId());
-        ragDto.setConversationId(this.conversationId);
-        ragDto.setMaxRetrievedDocs(this.maxRetrievedDocs);
-        ragDto.setMinSimilarity(this.minSimilarity);
-        return ragDto;
     }
 }

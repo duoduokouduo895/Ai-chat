@@ -1,21 +1,27 @@
 package org.example.ai_agent.knowledge.service;
 
-import com.alibaba.fastjson.JSONArray;
-import com.alibaba.fastjson.JSONObject;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.netty.channel.ChannelOption;
 import lombok.extern.slf4j.Slf4j;
 import org.example.ai_agent.knowledge.service.HybridRetrievalService.RetrievalCandidate;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
+import org.springframework.http.client.reactive.ReactorClientHttpConnector;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 import org.springframework.web.reactive.function.client.WebClient;
 import reactor.core.publisher.Mono;
+import reactor.netty.http.client.HttpClient;
 
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 @Slf4j
@@ -27,6 +33,11 @@ public class RerankClient {
 
     /** Below this a rerank round trip cannot realistically finish, so it is not attempted. */
     static final long MIN_BUDGETED_TIMEOUT_MS = 100;
+
+    private static final int CONNECT_TIMEOUT_MS = 2000;
+
+    private final WebClient webClient;
+    private final ObjectMapper objectMapper;
 
     @Value("${knowledge-base.rag.enable-reranking:false}")
     private boolean enabled;
@@ -45,6 +56,27 @@ public class RerankClient {
 
     @Value("${knowledge-base.rag.rerank.top-n:20}")
     private int topN;
+
+    @Value("${knowledge-base.rag.rerank.min-score:0.0}")
+    private double minScore = 0.0D;
+
+    @Autowired
+    public RerankClient(ObjectMapper objectMapper) {
+        this(WebClient.builder(), objectMapper);
+    }
+
+    RerankClient(WebClient.Builder webClientBuilder, ObjectMapper objectMapper) {
+        HttpClient httpClient = HttpClient.create()
+                .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, CONNECT_TIMEOUT_MS);
+        this.webClient = webClientBuilder
+                .clientConnector(new ReactorClientHttpConnector(httpClient))
+                .build();
+        this.objectMapper = objectMapper;
+    }
+
+    RerankClient() {
+        this(WebClient.builder(), new ObjectMapper());
+    }
 
     public Mono<List<RetrievalCandidate>> rerank(String query, List<RetrievalCandidate> candidates, int maxResults) {
         return rerankDetailed(query, candidates, maxResults).map(RerankResult::candidates);
@@ -83,15 +115,14 @@ public class RerankClient {
                 .limit(Math.max(1, topN))
                 .toList();
 
-        JSONObject payload = new JSONObject();
+        Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("model", model);
         payload.put("query", query);
         payload.put("documents", rerankCandidates.stream().map(RetrievalCandidate::content).toList());
 
-        WebClient.RequestBodySpec request = WebClient.builder()
-                .baseUrl(baseUrl)
-                .build()
+        WebClient.RequestBodySpec request = webClient
                 .post()
+                .uri(baseUrl)
                 .contentType(MediaType.APPLICATION_JSON);
 
         if (StringUtils.hasText(apiKey)) {
@@ -125,81 +156,76 @@ public class RerankClient {
             return new ParsedScores(limit(candidates, maxResults), false);
         }
 
-        JSONObject response;
+        JsonNode response;
         try {
-            response = JSONObject.parseObject(body);
-        } catch (RuntimeException error) {
+            response = objectMapper.readTree(body);
+        } catch (Exception error) {
             log.warn("Rerank 响应不是合法 JSON，降级使用 RRF 结果: errorType={}",
                     error.getClass().getSimpleName());
             return new ParsedScores(limit(candidates, maxResults), false);
         }
-        if (response == null) {
-            log.warn("Rerank 响应顶层结构为空，降级使用 RRF 结果");
+        if (response == null || !response.isObject()) {
+            log.warn("Rerank 响应顶层结构为空或非对象，降级使用 RRF 结果");
             return new ParsedScores(limit(candidates, maxResults), false);
         }
 
-        JSONArray results;
-        try {
-            results = response.getJSONArray("results");
-            if (results == null) {
-                results = response.getJSONArray("data");
-            }
-        } catch (RuntimeException error) {
-            log.warn("Rerank 响应结果字段类型无效，降级使用 RRF 结果: errorType={}",
-                    error.getClass().getSimpleName());
-            return new ParsedScores(limit(candidates, maxResults), false);
+        JsonNode results = response.get("results");
+        if (results == null || results.isNull()) {
+            results = response.get("data");
         }
-        if (results == null || results.isEmpty()) {
+        if (results == null || !results.isArray() || results.isEmpty()) {
             log.warn("Rerank 响应缺少有效结果，降级使用 RRF 结果");
             return new ParsedScores(limit(candidates, maxResults), false);
         }
 
         List<RetrievalCandidate> scoredCandidates = new ArrayList<>(results.size());
         Set<Integer> seenIndexes = new HashSet<>();
-        for (Object result : results) {
-            if (!(result instanceof JSONObject item)) {
+        for (JsonNode item : results) {
+            if (item == null || !item.isObject()) {
                 log.warn("Rerank 响应结果元素类型无效，降级使用 RRF 结果: valueType={}",
-                        result == null ? "null" : result.getClass().getSimpleName());
+                        item == null ? "null" : item.getNodeType());
                 return new ParsedScores(limit(candidates, maxResults), false);
             }
 
-                    Integer index;
-                    Double score;
-                    try {
-                        index = item.getInteger("index");
-                        if (index == null) {
-                            index = item.getInteger("document_index");
-                        }
-                        score = item.getDouble("relevance_score");
-                        if (score == null) {
-                            score = item.getDouble("score");
-                        }
-                    } catch (RuntimeException error) {
-                        log.warn("Rerank 响应结果字段类型无效，降级使用 RRF 结果: errorType={}",
-                                error.getClass().getSimpleName());
-                        return new ParsedScores(limit(candidates, maxResults), false);
-                    }
-                    if (index == null || index < 0 || index >= candidates.size()
-                            || !seenIndexes.add(index)
-                            || score == null || !Double.isFinite(score)) {
-                        log.warn("Rerank 响应索引或分数无效，降级使用 RRF 结果");
-                        return new ParsedScores(limit(candidates, maxResults), false);
-                    }
-                    RetrievalCandidate candidate = candidates.get(index);
-                    scoredCandidates.add(new RetrievalCandidate(
-                            candidate.embeddingId(),
-                            candidate.knowledgeBaseId(),
-                            candidate.documentId(),
-                            candidate.versionId(),
-                            candidate.chunkId(),
-                            candidate.content(),
-                            candidate.documentTitle(),
-                            candidate.knowledgeBaseName(),
-                            candidate.chunkIndex(),
-                            score));
+            JsonNode indexNode = item.get("index");
+            if (indexNode == null || indexNode.isNull()) {
+                indexNode = item.get("document_index");
+            }
+            JsonNode scoreNode = item.get("relevance_score");
+            if (scoreNode == null || scoreNode.isNull()) {
+                scoreNode = item.get("score");
+            }
+            if (indexNode == null || !indexNode.isIntegralNumber()
+                    || scoreNode == null || !scoreNode.isNumber()) {
+                log.warn("Rerank 响应结果字段类型无效，降级使用 RRF 结果");
+                return new ParsedScores(limit(candidates, maxResults), false);
+            }
+
+            int index = indexNode.intValue();
+            double score = scoreNode.doubleValue();
+            if (index < 0 || index >= candidates.size()
+                    || !seenIndexes.add(index)
+                    || !Double.isFinite(score)) {
+                log.warn("Rerank 响应索引或分数无效，降级使用 RRF 结果");
+                return new ParsedScores(limit(candidates, maxResults), false);
+            }
+            RetrievalCandidate candidate = candidates.get(index);
+            scoredCandidates.add(new RetrievalCandidate(
+                    candidate.embeddingId(),
+                    candidate.knowledgeBaseId(),
+                    candidate.documentId(),
+                    candidate.versionId(),
+                    candidate.chunkId(),
+                    candidate.content(),
+                    candidate.documentTitle(),
+                    candidate.knowledgeBaseName(),
+                    candidate.chunkIndex(),
+                    score));
         }
 
+        double effectiveMinScore = Math.max(0.0D, minScore);
         return new ParsedScores(scoredCandidates.stream()
+                .filter(candidate -> effectiveMinScore <= 0.0D || candidate.score() >= effectiveMinScore)
                 .sorted(Comparator.comparing(RetrievalCandidate::score).reversed())
                 .limit(Math.max(1, maxResults))
                 .toList(), true);

@@ -283,6 +283,7 @@ public class ChatTurnLifecycle {
                 + canonicalPart(String.valueOf(request.getMinSimilarity()))
                 + canonicalPart(String.valueOf(request.getSaveMessage()))
                 + canonicalPart(String.valueOf(request.getStreaming()))
+                + canonicalPart(String.valueOf(request.isAgentMode()))
                 + canonicalPart(request.getTitle());
         try {
             return HexFormat.of().formatHex(

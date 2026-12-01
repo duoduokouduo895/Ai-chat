@@ -3,6 +3,7 @@ import { useRouter } from 'vue-router';
 import { userApiService } from '@/services/userApi.js';
 import apiClient from '@/services/apiClient.js';
 import { isGuest as hasGuestSession } from '@/services/sessionStore.mjs';
+import { getAuthReadyPromise } from '@/services/authSessionService.js';
 import { useChatMessages } from './useChatMessages.js';
 import { useChatStreamController } from './useChatStreamController.js';
 import { useConversationHistory } from './useConversationHistory.js';
@@ -96,12 +97,16 @@ export function useChatWorkspace() {
   };
 
   const initWorkspace = async () => {
+    const ready = await getAuthReadyPromise();
     checkUserStatus();
+    if (!ready || !isLoggedIn.value) return;
     await Promise.all([
       loadAvailableModels(),
       conversationHistory.loadRecentConversations()
     ]);
-    chatMessages.resetMessages();
+    if (chatMessages.messages.value.length === 0) {
+      chatMessages.resetMessages();
+    }
   };
 
   return {

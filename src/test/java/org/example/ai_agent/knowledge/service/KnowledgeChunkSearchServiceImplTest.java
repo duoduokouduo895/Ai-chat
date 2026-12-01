@@ -1,23 +1,40 @@
 package org.example.ai_agent.knowledge.service;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import org.example.ai_agent.common.observability.KnowledgeSearchTelemetry;
 import org.example.ai_agent.knowledge.dto.KnowledgeChunkIndexProjection;
+import org.example.ai_agent.knowledge.entity.KnowledgeChunkDocument;
 import org.junit.jupiter.api.Test;
+import org.springframework.data.elasticsearch.core.ReactiveElasticsearchOperations;
+import org.springframework.data.elasticsearch.core.ReactiveIndexOperations;
+import org.springframework.data.elasticsearch.core.SearchHit;
 import org.springframework.data.elasticsearch.core.query.DeleteQuery;
+import org.springframework.data.elasticsearch.core.query.Query;
 import org.springframework.data.elasticsearch.core.query.StringQuery;
 import org.springframework.data.relational.core.mapping.Column;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+import reactor.test.StepVerifier;
 
 import java.lang.reflect.Field;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 class KnowledgeChunkSearchServiceImplTest {
 
     @Test
-    void nonAdminQueryAddsRedundantPermissionAndStatusFilters() {
+    void nonAdminQueryAddsPermissionStatusAndChunkFilters() {
         KnowledgeChunkSearchServiceImpl service = new KnowledgeChunkSearchServiceImpl(null, null, null, null);
 
         StringQuery query = service.buildSearchQuery(new KnowledgeChunkSearchService.SearchRequest(
@@ -25,12 +42,13 @@ class KnowledgeChunkSearchServiceImplTest {
                 List.of(10L, 11L),
                 99L,
                 false,
-                20));
+                20), List.of(15L, 16L));
 
         String source = query.getSource();
         assertTrue(source.contains("\"knowledgeBaseStatus\":\"ACTIVE\""));
         assertTrue(source.contains("\"documentParseStatus\":\"COMPLETED\""));
         assertTrue(source.contains("\"knowledgeBaseId\":[10,11]"));
+        assertTrue(source.contains("\"chunkId\":[15,16]"));
         assertTrue(source.contains("\"knowledgeBaseIsPublic\":true"));
         assertTrue(source.contains("\"knowledgeBaseCreatorId\":99"));
         assertTrue(source.contains("\"documentUploaderId\":99"));
@@ -46,7 +64,7 @@ class KnowledgeChunkSearchServiceImplTest {
                 List.of(12L),
                 null,
                 true,
-                10));
+                10), List.of(15L));
 
         String source = query.getSource();
         assertTrue(source.contains("\"knowledgeBaseStatus\":\"ACTIVE\""));
@@ -66,10 +84,49 @@ class KnowledgeChunkSearchServiceImplTest {
                 List.of(13L),
                 88L,
                 false,
-                10));
+                10), List.of(15L));
 
         assertFalse(query.getSource().contains("chunkEmbeddingStatus"));
         assertFalse(query.getSource().contains("documentEmbeddingStatus"));
+    }
+
+    @Test
+    void searchRechecksOnlyReturnedChunksInOneBatchAndKeepsScoreOrder() {
+        var activeChunks = mock(ActiveKnowledgeChunks.class);
+        var elasticsearch = mock(ReactiveElasticsearchOperations.class);
+        var index = mock(ReactiveIndexOperations.class);
+        var baseIds = List.of(10L);
+        var ranking = List.of(19L, 12L, 15L);
+        when(elasticsearch.indexOps(KnowledgeChunkDocument.class)).thenReturn(index);
+        when(index.exists()).thenReturn(Mono.just(true));
+        when(activeChunks.ids(baseIds)).thenReturn(Mono.just(List.of(12L, 15L, 19L, 20L)));
+        var hits = Flux.just(hit(19L, 8.0F), hit(12L, 6.0F), hit(15L, 3.0F));
+        when(elasticsearch.search(any(Query.class), eq(KnowledgeChunkDocument.class))).thenReturn(hits);
+        when(activeChunks.visibleCandidateIds(baseIds, ranking)).thenReturn(Mono.just(Set.of(19L, 15L)));
+
+        var telemetry = new KnowledgeSearchTelemetry(new SimpleMeterRegistry(), new ObjectMapper());
+        var service = new KnowledgeChunkSearchServiceImpl(null, elasticsearch, telemetry, activeChunks);
+        var request = new KnowledgeChunkSearchService.SearchRequest("退款流程", baseIds, 99L, false, 3);
+        StepVerifier.create(service.searchAuthorizedChunks(request)
+                        .map(result -> Map.entry(result.document().getChunkId(), result.score())))
+                .expectNext(Map.entry(19L, 8.0D), Map.entry(15L, 3.0D))
+                .verifyComplete();
+
+        var calls = inOrder(activeChunks, elasticsearch);
+        calls.verify(activeChunks).ids(baseIds);
+        calls.verify(elasticsearch).search(any(Query.class), eq(KnowledgeChunkDocument.class));
+        calls.verify(activeChunks).visibleCandidateIds(baseIds, ranking);
+        calls.verifyNoMoreInteractions();
+    }
+
+    @SuppressWarnings("unchecked")
+    private SearchHit<KnowledgeChunkDocument> hit(long id, float score) {
+        var document = new KnowledgeChunkDocument();
+        document.setChunkId(id);
+        SearchHit<KnowledgeChunkDocument> hit = mock(SearchHit.class);
+        when(hit.getContent()).thenReturn(document);
+        when(hit.getScore()).thenReturn(score);
+        return hit;
     }
 
     @Test

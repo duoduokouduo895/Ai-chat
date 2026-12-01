@@ -30,16 +30,11 @@ export const SPRING_RAMP = 'NOA8694523?!<>=+/:.';
 export const SPRING_RAMP_LAST = SPRING_RAMP.length - 1;
 export const SPRING_SWEEP_PERIOD = 6.4;
 export const SPRING_LETTER_START = 0.85;
-export const SPRING_RAMP_BIAS = 3;
-export const SPRING_CORE_ORIGIN = ASCII_RAMP.indexOf('/');
-export const SPRING_CORE_STEP = 0.58;
 const SPRING_WASH = 0.36;
 const SPRING_HOLD_ON = 0.50;
 const SPRING_HOLD_OFF = 0.86;
 const SPRING_BAND = 0.08;
 const GLYPH_HOLD = 0.62;
-const CORE_INNER = 0.46;
-const CORE_OUTER = 0.82;
 const SPRING_RADIAL_WEIGHT = 0.22;
 const SPRING_LIGHT_Y = 0.22;
 const SPRING_INSIDE_PAD = 0.03;
@@ -136,33 +131,6 @@ export function springGlyphIndexFor(sparse, prev = null, bias = 0) {
   return held + Math.sign(nearest - held);
 }
 
-export function springGlyphBias(mix, seedOffset = 0) {
-  return -Math.round(clamp(mix) * SPRING_RAMP_BIAS) + seedOffset;
-}
-
-export function springCoreBlend(u, coverage) {
-  if (!(coverage > 1e-4)) return 1;
-  const radial = Math.abs(u) / coverage;
-  return smooth(clamp((radial - CORE_INNER) / Math.max(1e-4, CORE_OUTER - CORE_INNER)));
-}
-
-export function pingPongIndex(steps, last) {
-  const span = Math.max(1, last);
-  const path = span * 2;
-  const pos = ((steps % path) + path) % path;
-  return pos <= span ? pos : path - pos;
-}
-
-export function springCoreIndex(clock, start = SPRING_LETTER_START, step = SPRING_CORE_STEP) {
-  const t = Math.max(0, clock - start);
-  const steps = Math.floor(t / Math.max(1e-4, step));
-  return pingPongIndex(steps + SPRING_CORE_ORIGIN, ASCII_RAMP_LAST);
-}
-
-export function springCoreGlyph(clock) {
-  return glyphAt(springCoreIndex(clock));
-}
-
 export function stepSpringGlyph(p, clock, cols, rows) {
   const mix = springRampMix(springSweepT(p.col, p.row, cols, rows), clock);
   const sparse = springSparseAmount(p);
@@ -171,7 +139,6 @@ export function stepSpringGlyph(p, clock, cols, rows) {
   const idx = springGlyphIndexFor(sparse, prev, bias);
   p.springIndex = idx;
   p.glyph = springGlyphAt(idx);
-  p.rampMix = mix;
   return idx;
 }
 
@@ -242,12 +209,6 @@ export function surfaceShade(u, coverage, slope, pose) {
   return clamp(0.14 + 0.64 * fresnel + 0.2 * bands * fresnel);
 }
 
-export function sculptureLight(u, pose, extras = {}) {
-  const coverage = extras.coverage ?? extras.radius ?? pose.radial ?? 1;
-  const slope = extras.slope ?? 0;
-  return surfaceShade(u, coverage, slope, pose);
-}
-
 export function sculptureTwist(v, clock, pointerX = 0) {
   void pointerX;
   return sculpturePose(clock, 0).turn + v * 0.18;
@@ -271,17 +232,20 @@ export function evaluateSurfaceCell(x, y, width, height, pose) {
 
 export function introGridMetrics(width, height, quality = 0, glyphWidth = 0) {
   const mobile = width <= 768;
-  const budget = mobile ? (quality >= 2 ? 1800 : quality ? 2400 : 3000)
-    : (quality >= 2 ? 3800 : quality ? 5400 : 7200);
-  let fontSize = mobile ? 11 : 13.2;
+  const budget = mobile
+    ? (quality >= 2 ? 1400 : quality ? 1900 : 2500)
+    : (quality >= 2 ? 2600 : quality ? 3600 : 4800);
+  const approxCellArea = (width * height) / budget;
+  const approxCellY = Math.sqrt(approxCellArea * 1.5);
+  let fontSize = Math.max(mobile ? 11 : 13.2, Math.floor(approxCellY / 1.22));
   let cellX = 0, cellY = 0, cols = 8, rows = 8;
-  for (let i = 0; i < 28; i++) {
+  while (true) {
     cellY = fontSize * 1.22;
     cellX = glyphWidth > 0 ? Math.max(glyphWidth, fontSize * 0.55) : fontSize * 0.62;
     cols = Math.max(8, Math.floor(width / cellX));
     rows = Math.max(8, Math.floor(height / cellY));
     if (cols * rows <= budget) break;
-    fontSize += 0.35;
+    fontSize += 0.5;
   }
   cellX = width / cols;
   cellY = height / rows;
@@ -466,6 +430,34 @@ export function sampleDecryptText(text, progress, random = Math.random) {
   }).join('');
 }
 
+const activeDecryptTasks = new Set();
+let decryptTickerRaf = 0;
+
+function runDecryptTicker(now) {
+  decryptTickerRaf = 0;
+  for (const task of [...activeDecryptTasks]) {
+    task.tick(now);
+  }
+  if (activeDecryptTasks.size > 0 && !decryptTickerRaf) {
+    decryptTickerRaf = requestAnimationFrame(runDecryptTicker);
+  }
+}
+
+function registerDecryptTask(task) {
+  activeDecryptTasks.add(task);
+  if (!decryptTickerRaf) {
+    decryptTickerRaf = requestAnimationFrame(runDecryptTicker);
+  }
+}
+
+function unregisterDecryptTask(task) {
+  activeDecryptTasks.delete(task);
+  if (activeDecryptTasks.size === 0 && decryptTickerRaf) {
+    cancelAnimationFrame(decryptTickerRaf);
+    decryptTickerRaf = 0;
+  }
+}
+
 export function createDecryptPlayback({
   text,
   duration = DECRYPT_DURATION,
@@ -476,49 +468,47 @@ export function createDecryptPlayback({
   onComplete
 } = {}) {
   const source = String(text ?? '');
-  let raf = 0;
   let cancelled = false;
   let startedAt = null;
   let lastGlyphAt = -Infinity;
   let pauseAt = null;
 
-  function frame(now) {
-    if (cancelled) return;
-    raf = 0;
-    if (getPaused?.()) {
-      if (pauseAt == null) pauseAt = now;
-      raf = requestAnimationFrame(frame);
-      return;
+  const task = {
+    tick(now) {
+      if (cancelled) return;
+      if (getPaused?.()) {
+        if (pauseAt == null) pauseAt = now;
+        return;
+      }
+      if (pauseAt != null) {
+        const held = now - pauseAt;
+        if (startedAt != null) startedAt += held;
+        if (Number.isFinite(lastGlyphAt)) lastGlyphAt += held;
+        pauseAt = null;
+      }
+      if (startedAt == null) startedAt = now;
+      const progress = clamp((now - startedAt) / (Math.max(1e-4, duration) * 1000));
+      if (progress >= 1) {
+        onUpdate?.(source);
+        onComplete?.();
+        unregisterDecryptTask(task);
+        return;
+      }
+      if (now - lastGlyphAt >= Math.max(1, interval * 1000)) {
+        lastGlyphAt = now;
+        onUpdate?.(sampleDecryptText(source, progress, random));
+      }
     }
-    if (pauseAt != null) {
-      const held = now - pauseAt;
-      if (startedAt != null) startedAt += held;
-      if (Number.isFinite(lastGlyphAt)) lastGlyphAt += held;
-      pauseAt = null;
-    }
-    if (startedAt == null) startedAt = now;
-    const progress = clamp((now - startedAt) / (Math.max(1e-4, duration) * 1000));
-    if (progress >= 1) {
-      onUpdate?.(source);
-      onComplete?.();
-      return;
-    }
-    if (now - lastGlyphAt >= Math.max(1, interval * 1000)) {
-      lastGlyphAt = now;
-      onUpdate?.(sampleDecryptText(source, progress, random));
-    }
-    raf = requestAnimationFrame(frame);
-  }
+  };
 
   return {
     start() {
       if (cancelled) return;
-      raf = requestAnimationFrame(frame);
+      registerDecryptTask(task);
     },
     cancel() {
       cancelled = true;
-      cancelAnimationFrame(raf);
-      raf = 0;
+      unregisterDecryptTask(task);
     }
   };
 }

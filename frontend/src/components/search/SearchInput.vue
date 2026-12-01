@@ -46,8 +46,8 @@
 </template>
 
 <script setup>
-import { ref, watch, nextTick, onMounted } from 'vue'
-import { SearchApiService } from '../../services/searchApi.js'
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { SearchApiService } from '../../services/searchApi.js';
 
 // Props
 const props = defineProps({
@@ -55,95 +55,136 @@ const props = defineProps({
     type: String,
     default: ''
   }
-})
+});
 
 // Emits
-const emit = defineEmits(['update:modelValue', 'search', 'suggestion-selected'])
+const emit = defineEmits(['update:modelValue', 'search', 'suggestion-selected']);
 
 // 响应式数据
-const query = ref(props.modelValue)
-const suggestions = ref([])
-const showSuggestions = ref(false)
-const suggestionLoading = ref(false)
-const searchInput = ref(null)
+const query = ref(props.modelValue);
+const suggestions = ref([]);
+const showSuggestions = ref(false);
+const suggestionLoading = ref(false);
+const searchInput = ref(null);
+
+let requestSeq = 0;
+let debounceTimer = null;
+let delayLoadingTimer = null;
+let suppressedQueryValue = null;
+
+const cancelPendingRequests = () => {
+  requestSeq++;
+  if (debounceTimer) {
+    clearTimeout(debounceTimer);
+    debounceTimer = null;
+  }
+  if (delayLoadingTimer) {
+    clearTimeout(delayLoadingTimer);
+    delayLoadingTimer = null;
+  }
+  suggestionLoading.value = false;
+};
 
 // 组件挂载时聚焦搜索框
 onMounted(() => {
   nextTick(() => {
     if (searchInput.value) {
-      searchInput.value.focus()
+      searchInput.value.focus();
     }
-  })
-})
+  });
+});
+
+onBeforeUnmount(() => {
+  cancelPendingRequests();
+});
 
 // 监听输入变化
 watch(query, (newQuery) => {
-  emit('update:modelValue', newQuery)
-  
-  if (newQuery.length >= 2) {
-    getSuggestions(newQuery)
-    showSuggestions.value = true
-  } else {
-    suggestions.value = []
-    showSuggestions.value = false
+  emit('update:modelValue', newQuery);
+
+  if (suppressedQueryValue !== null) {
+    if (newQuery === suppressedQueryValue) {
+      suppressedQueryValue = null;
+      return;
+    }
+    suppressedQueryValue = null;
   }
-})
+
+  cancelPendingRequests();
+
+  const trimmed = (newQuery || '').trim();
+  if (trimmed.length < 2) {
+    suggestions.value = [];
+    showSuggestions.value = false;
+    return;
+  }
+
+  const currentSeq = requestSeq;
+  debounceTimer = setTimeout(async () => {
+    if (suggestions.value.length === 0) {
+      delayLoadingTimer = setTimeout(() => {
+        if (requestSeq === currentSeq) {
+          suggestionLoading.value = true;
+          showSuggestions.value = true;
+        }
+      }, 120);
+    }
+
+    try {
+      const response = await SearchApiService.getSearchSuggestions(trimmed, 5);
+      if (requestSeq !== currentSeq) return;
+      suggestions.value = Array.isArray(response) ? response : [];
+      showSuggestions.value = suggestions.value.length > 0;
+    } catch {
+      if (requestSeq === currentSeq) {
+        suggestions.value = [];
+        showSuggestions.value = false;
+      }
+    } finally {
+      if (requestSeq === currentSeq) {
+        if (delayLoadingTimer) {
+          clearTimeout(delayLoadingTimer);
+          delayLoadingTimer = null;
+        }
+        suggestionLoading.value = false;
+      }
+    }
+  }, 200);
+});
 
 // 监听外部值变化
 watch(() => props.modelValue, (newValue) => {
-  query.value = newValue
-})
-
-// 获取搜索建议
-const getSuggestions = async (searchQuery) => {
-  if (!searchQuery || searchQuery.length < 2) {
-    suggestions.value = []
-    showSuggestions.value = false
-    return
+  if (query.value !== newValue) {
+    cancelPendingRequests();
+    suggestions.value = [];
+    showSuggestions.value = false;
+    suppressedQueryValue = newValue;
+    query.value = newValue;
   }
-  
-  suggestionLoading.value = true
-  
-  try {
-    const response = await SearchApiService.getSearchSuggestions(searchQuery, 5)
-    suggestions.value = response || []
-    showSuggestions.value = suggestions.value.length > 0
-  } catch (error) {
-    suggestions.value = []
-    showSuggestions.value = false
-  } finally {
-    suggestionLoading.value = false
-  }
-}
+});
 
 // 处理输入
-const handleInput = () => {
-  // 实时搜索建议已在watch中处理
-}
+const handleInput = () => {};
 
 // 处理搜索
-const handleSearch = async () => {
-  const searchTerm = query.value.trim()
-  if (!searchTerm) return
+const handleSearch = () => {
+  cancelPendingRequests();
+  const searchTerm = query.value.trim();
+  if (!searchTerm) return;
 
-  showSuggestions.value = false
-  emit('search', searchTerm)
-
-  // --- 关键修复：在这里补上对“记录搜索历史”API的调用 ---
-  try {
-    // 我们在后台悄悄地调用这个函数，不影响主搜索流程
-    // 即使用户网络不好导致记录失败，try...catch也能确保主搜索不受影响
-    await SearchApiService.recordSearchHistory(searchTerm, 'fulltext')
-  } catch (error) {
-    // 即便记录历史失败，我们也不打断用户的主流程，只在控制台打印一个错误
-  }
-}
+  showSuggestions.value = false;
+  emit('search', searchTerm);
+};
 
 // 选择建议
 const selectSuggestion = (suggestion) => {
-  const selectedQuery = typeof suggestion === 'string' ? suggestion : suggestion.query || suggestion
-  query.value = selectedQuery
-  showSuggestions.value = false
-  emit('suggestion-selected', selectedQuery)
-}
+  cancelPendingRequests();
+  const selectedQuery = typeof suggestion === 'string' ? suggestion : suggestion.query || suggestion;
+  if (query.value !== selectedQuery) {
+    suppressedQueryValue = selectedQuery;
+    query.value = selectedQuery;
+  }
+  showSuggestions.value = false;
+  emit('suggestion-selected', selectedQuery);
+};
 </script>

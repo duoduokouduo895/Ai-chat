@@ -1,4 +1,4 @@
-param(
+﻿param(
     [string]$ConcurrencyLevels = "1,3,5,10",
     [ValidateRange(1, 100)][int]$RequestsPerLevel = 10,
     [string]$Model = "chat-fast",
@@ -21,6 +21,8 @@ $concurrencyValues = @($ConcurrencyLevels.Split(",") | ForEach-Object { [int]$_.
 function Invoke-SseRequest {
     param(
         $User,
+        [string]$Token,
+        [int]$RequestConcurrency,
         [int]$Sequence,
         [string]$RequestBaseUrl,
         [string]$RequestModel,
@@ -34,16 +36,10 @@ function Invoke-SseRequest {
     $client = [System.Net.Http.HttpClient]::new($handler)
     $client.Timeout = [TimeSpan]::FromSeconds($RequestTimeoutSeconds)
     try {
-        $loginBody = @{ username = $User.username; password = $User.password } | ConvertTo-Json -Compress
-        $loginContent = [System.Net.Http.StringContent]::new($loginBody, [Text.Encoding]::UTF8, "application/json")
-        $loginResponse = $client.PostAsync("$RequestBaseUrl/api/users/login", $loginContent).GetAwaiter().GetResult()
-        $loginResponse.EnsureSuccessStatusCode()
-        $token = (($loginResponse.Content.ReadAsStringAsync().GetAwaiter().GetResult() | ConvertFrom-Json).token).Trim()
-
         $body = @{
             prompt = $RequestPrompt
             model = $RequestModel
-            clientMessageId = "perf-sse-$RequestTimestamp-$Sequence"
+            clientMessageId = "perf-sse-$RequestTimestamp-c$RequestConcurrency-$Sequence"
             saveMessage = $false
             streaming = $true
         }
@@ -52,25 +48,35 @@ function Invoke-SseRequest {
         }
 
         $request = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Post, "$RequestBaseUrl/api/ai/chat")
-        $request.Headers.Authorization = [System.Net.Http.Headers.AuthenticationHeaderValue]::new("Bearer", $token)
+        $request.Headers.Authorization = [System.Net.Http.Headers.AuthenticationHeaderValue]::new("Bearer", $Token)
         $request.Headers.Accept.Add([System.Net.Http.Headers.MediaTypeWithQualityHeaderValue]::new("text/event-stream"))
         $request.Content = [System.Net.Http.StringContent]::new(($body | ConvertTo-Json -Compress), [Text.Encoding]::UTF8, "application/json")
 
         $watch = [Diagnostics.Stopwatch]::StartNew()
         $response = $client.SendAsync($request, [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead).GetAwaiter().GetResult()
-        $response.EnsureSuccessStatusCode()
+        $response.EnsureSuccessStatusCode() | Out-Null
         $reader = [IO.StreamReader]::new($response.Content.ReadAsStream())
         $ttftMs = $null
         $completed = $false
+        $currentEvent = ""
         while (-not $reader.EndOfStream) {
             $line = $reader.ReadLine()
-            if ($line -and $line.StartsWith("data:")) {
+            if ([string]::IsNullOrEmpty($line)) {
+                $currentEvent = ""
+                continue
+            }
+            if ($line.StartsWith("event:")) {
+                $currentEvent = $line.Substring(6).Trim()
+                continue
+            }
+            if ($line.StartsWith("data:")) {
                 $data = $line.Substring(5).TrimStart()
                 if ($data -eq "[DONE]") {
                     $completed = $true
                     break
                 }
-                if ($null -eq $ttftMs -and $data) {
+                $isTokenEvent = ($currentEvent -eq "message" -or [string]::IsNullOrEmpty($currentEvent))
+                if ($null -eq $ttftMs -and $isTokenEvent -and $data) {
                     $ttftMs = $watch.ElapsedMilliseconds
                 }
             }
@@ -99,6 +105,15 @@ function Invoke-SseRequest {
     }
 }
 
+$tokens = @{}
+foreach ($user in $users) {
+    $loginResult = Invoke-PerfRequest -Uri "$baseUrl/api/users/login" -Method "POST" -Body @{
+        username = $user.username
+        password = $user.password
+    }
+    $tokens[$user.username] = $loginResult.token.Trim()
+}
+
 $allResults = @()
 foreach ($concurrency in $concurrencyValues) {
     Write-Host "运行 SSE 专项: 并发=$concurrency 请求数=$RequestsPerLevel"
@@ -106,9 +121,9 @@ foreach ($concurrency in $concurrencyValues) {
     for ($index = 0; $index -lt $RequestsPerLevel; $index++) {
         $user = $users[$index % $users.Count]
         while (@($jobs | Where-Object { $_.State -eq "Running" }).Count -ge $concurrency) {
-            Start-Sleep -Milliseconds 100
+            Start-Sleep -Milliseconds 50
         }
-        $jobs += Start-ThreadJob -ScriptBlock ${function:Invoke-SseRequest} -ArgumentList $user, ($index + 1), $baseUrl, $Model, $KnowledgeBaseIds, $TimeoutSeconds, $timestamp, $prompt
+        $jobs += Start-ThreadJob -ThrottleLimit ([Math]::Max($concurrency, 5)) -ScriptBlock ${function:Invoke-SseRequest} -ArgumentList $user, $tokens[$user.username], $concurrency, ($index + 1), $baseUrl, $Model, $KnowledgeBaseIds, $TimeoutSeconds, $timestamp, $prompt
     }
     $levelResults = @($jobs | Wait-Job | Receive-Job)
     $jobs | Remove-Job

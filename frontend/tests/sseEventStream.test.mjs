@@ -134,6 +134,26 @@ const responseFromChunks = (chunks) => ({
 }
 
 {
+  const toolEvents = [];
+  const messages = [];
+  await readSseEventStream(responseFromChunks([
+    'event: metadata\ndata: {"protocolVersion":2,"mode":"agent"}\n\n',
+    'event: tool\ndata: {"stepId":"s1","toolName":"searchKnowledgeBase","status":"STARTED","summary":"正在检索","durationMs":0}\n\n',
+    'event: tool\ndata: {"stepId":"s1","toolName":"searchKnowledgeBase","status":"COMPLETED","summary":"检索完成","durationMs":42}\n\n',
+    'event: message\ndata: 结论 [1]\n\n',
+    'event: complete\ndata: [DONE]\n\n'
+  ]), {
+    onTool: (payload) => toolEvents.push(payload),
+    onMessage: (data) => messages.push(data)
+  });
+
+  assert.equal(toolEvents.length, 2);
+  assert.equal(toolEvents[0].status, 'STARTED');
+  assert.equal(toolEvents[1].durationMs, 42);
+  assert.deepEqual(messages, ['结论 [1]']);
+}
+
+{
   const abortError = new DOMException('The operation was aborted.', 'AbortError');
   const response = {
     body: {

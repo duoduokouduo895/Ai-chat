@@ -133,4 +133,42 @@ class HybridRetrievalServiceImplTest {
         org.junit.jupiter.api.Assertions.assertTrue(cap.get().compareTo(java.time.Duration.ofSeconds(2)) <= 0);
         org.junit.jupiter.api.Assertions.assertTrue(cap.get().toMillis() > 0);
     }
+
+    @Test
+    void bm25MinScoreDropsWeakMatchesAndReturnsEmptyOutcome() {
+        KnowledgeBase knowledgeBase = new KnowledgeBase();
+        knowledgeBase.setId(7L);
+        knowledgeBase.setCreatorId(42L);
+        knowledgeBase.setIsPublic(false);
+        knowledgeBase.setStatus("ACTIVE");
+
+        KnowledgeChunkDocument weakDoc = new KnowledgeChunkDocument();
+        weakDoc.setChunkId(101L);
+        weakDoc.setDocumentId(21L);
+        weakDoc.setKnowledgeBaseId(7L);
+        weakDoc.setContent("弱相关噪声片段");
+
+        HybridRetrievalServiceImpl service = new HybridRetrievalServiceImpl(
+                embeddingService,
+                embeddingStoreRegistry,
+                knowledgeChunkSearchService,
+                rerankClient,
+                new KnowledgeBaseAccessResolver(knowledgeBaseRepository));
+        ReflectionTestUtils.setField(service, "retrievalMode", "bm25");
+        ReflectionTestUtils.setField(service, "bm25TimeoutMs", 1000);
+        ReflectionTestUtils.setField(service, "bm25MinScore", 2.0D);
+
+        when(knowledgeBaseRepository.findAllById(any(Iterable.class))).thenReturn(Flux.just(knowledgeBase));
+        when(knowledgeChunkSearchService.searchAuthorizedChunks(any()))
+                .thenReturn(Flux.just(new KnowledgeChunkSearchService.KnowledgeChunkSearchHit(weakDoc, 0.8D)));
+
+        StepVerifier.create(service.retrieveDetailed("火星殖民退款", List.of(7L), 5, 0.7D, 42L, false))
+                .assertNext(outcome -> {
+                    org.junit.jupiter.api.Assertions.assertEquals(
+                            org.example.ai_agent.knowledge.domain.RetrievalOutcome.Status.EMPTY,
+                            outcome.status());
+                    org.junit.jupiter.api.Assertions.assertTrue(outcome.candidates().isEmpty());
+                })
+                .verifyComplete();
+    }
 }

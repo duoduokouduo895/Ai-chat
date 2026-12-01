@@ -30,7 +30,7 @@ public class AssistantInputBuilder {
     }
 
     public Mono<String> build(ChatRequest request) {
-        if (!request.isRagMode()) {
+        if (!request.isRagMode() || request.isAgentMode()) {
             return contextLoader.prepare(request, request.getTrimmedMessage());
         }
 
@@ -67,6 +67,7 @@ public class AssistantInputBuilder {
         return String.format("""
                 你正在处理一个带知识库上下文的用户问题。
                 请优先根据参考资料回答；如果参考资料不足以支撑结论，请明确说明信息不足。
+                每条参考资料开头带有 [1]、[2] 编号，引用资料中的事实或结论时，请在对应句末标注来源编号（如 [1] 或 [1][2]）。
                 不要编造资料中没有的信息，也不要机械复述“根据知识库”这类套话。
 
                 参考资料：
