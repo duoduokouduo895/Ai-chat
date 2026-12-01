@@ -46,6 +46,9 @@ public class KnowledgeChunkIndexProjection {
     @Column("knowledge_base_is_public")
     private Boolean knowledgeBaseIsPublic;
 
+    @Column("knowledge_base_visibility_scope")
+    private String knowledgeBaseVisibilityScope;
+
     @Column("document_uploader_id")
     private Long documentUploaderId;
 

@@ -1,8 +1,13 @@
 package org.example.ai_agent.auth.service;
 
+import org.example.ai_agent.admin.dto.AdminUserItemDto;
+import org.example.ai_agent.auth.dto.UserProfileDto;
 import org.example.ai_agent.auth.dto.UserRegistrationDto;
-import org.example.ai_agent.auth.entity.User; // 添加缺失的导入
+import org.example.ai_agent.auth.security.RequestActorResolver;
+import org.example.ai_agent.common.domain.TeamRole;
 import reactor.core.publisher.Mono;
+
+import java.util.Set;
 
 public interface UserService {
 
@@ -26,5 +31,16 @@ public interface UserService {
     Mono<Void> logoutUser(String authorizationHeader);
 
     Mono<Void> deleteRegisteredUserAsAdmin(Long userId);
+
+    /** 管理员开通团队成员并授予初始角色。 */
+    default Mono<AdminUserItemDto> createTeamUserAsAdmin(String username, String rawPassword, String email,
+                                                         Set<TeamRole> roles, Long operatorUserId) {
+        return Mono.error(new UnsupportedOperationException("Not implemented"));
+    }
+
+    /** 按已认证主体来源与 ID 返回当前业务用户资料与实时角色。 */
+    default Mono<UserProfileDto> getCurrentUserProfile(RequestActorResolver.RequestActor actor) {
+        return Mono.error(new UnsupportedOperationException("Not implemented"));
+    }
 
 }

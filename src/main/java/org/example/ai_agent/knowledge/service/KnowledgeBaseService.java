@@ -40,6 +40,12 @@ public interface KnowledgeBaseService {
      */
     Flux<KnowledgeBaseDto> getKnowledgeBases(Long creatorId, Boolean publicOnly, Integer page, Integer size);
 
+    default Flux<KnowledgeBaseDto> getKnowledgeBases(Long creatorId, Boolean publicOnly,
+                                                     boolean recoveryAdmin, boolean maintainer,
+                                                     Integer page, Integer size) {
+        return getKnowledgeBases(recoveryAdmin ? null : creatorId, publicOnly, page, size);
+    }
+
     /**
      * 管理员视角获取全站知识库列表
      *
@@ -71,7 +77,17 @@ public interface KnowledgeBaseService {
 
     Mono<KnowledgeBaseDto> getKnowledgeBase(Long id, Long requesterUserId, boolean isAdmin);
 
+    default Mono<KnowledgeBaseDto> getKnowledgeBase(Long id, Long requesterUserId,
+                                                    boolean recoveryAdmin, boolean maintainer) {
+        return getKnowledgeBase(id, requesterUserId, recoveryAdmin);
+    }
+
     Mono<KnowledgeBaseStatsDto> getKnowledgeBaseStats(Long id, Long requesterUserId, boolean isAdmin);
+
+    default Mono<KnowledgeBaseStatsDto> getKnowledgeBaseStats(Long id, Long requesterUserId,
+                                                              boolean recoveryAdmin, boolean maintainer) {
+        return getKnowledgeBaseStats(id, requesterUserId, recoveryAdmin);
+    }
     
     /**
      * 更新知识库
@@ -82,6 +98,12 @@ public interface KnowledgeBaseService {
      */
     Mono<KnowledgeBaseDto> updateKnowledgeBase(Long id, KnowledgeBaseCreateDto updateDto,
                                                Long requesterUserId, boolean isAdmin);
+
+    default Mono<KnowledgeBaseDto> updateKnowledgeBase(Long id, KnowledgeBaseCreateDto updateDto,
+                                                       Long requesterUserId,
+                                                       boolean recoveryAdmin, boolean maintainer) {
+        return updateKnowledgeBase(id, updateDto, requesterUserId, recoveryAdmin);
+    }
     
     /**
      * 删除知识库
@@ -101,6 +123,17 @@ public interface KnowledgeBaseService {
 
     Mono<KnowledgeBase> getAuthorizedKnowledgeBase(Long id, Long requesterUserId,
                                                    boolean isAdmin, boolean requireWriteAccess);
+
+    default Mono<KnowledgeBase> getAuthorizedKnowledgeBase(Long id, Long requesterUserId,
+                                                           boolean recoveryAdmin, boolean maintainer,
+                                                           boolean requireWriteAccess) {
+        return getAuthorizedKnowledgeBase(id, requesterUserId, recoveryAdmin, requireWriteAccess);
+    }
+
+    default Mono<KnowledgeBaseDto> createKnowledgeBase(KnowledgeBaseCreateDto createDto, Long creatorId,
+                                                       boolean recoveryAdmin, boolean maintainer) {
+        return createKnowledgeBase(createDto, creatorId);
+    }
     
     /**
      * 更新知识库文档数量

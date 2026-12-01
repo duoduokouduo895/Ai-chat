@@ -20,6 +20,7 @@ public class KnowledgeBaseDto {
     private Long creatorId;
     private String creatorName;
     private Boolean isPublic;
+    private String visibilityScope;
     private String status;
     private Integer documentCount;
     private Integer vectorDimension;

@@ -49,14 +49,18 @@ public class KnowledgeController {
     public Mono<KnowledgeSearchResultDto> searchKnowledge(@Valid @RequestBody KnowledgeSearchDto searchRequest,
                                                            Authentication authentication) {
         return accessContextResolver.resolve(authentication)
-                .flatMap(access -> ragService.searchKnowledge(searchRequest, access.userId(), access.isAdmin()));
+                .flatMap(access -> access.isMaintainer() && !access.isRecoveryAdmin()
+                        ? ragService.searchKnowledge(searchRequest, access.userId(), false, true)
+                        : ragService.searchKnowledge(searchRequest, access.userId(), access.isRecoveryAdmin()));
     }
 
     @PostMapping("/bases")
     public Mono<KnowledgeBaseDto> createKnowledgeBase(@Valid @RequestBody KnowledgeBaseCreateDto createRequest,
                                                        Authentication authentication) {
         return accessContextResolver.requireUser(authentication)
-                .flatMap(access -> knowledgeBaseService.createKnowledgeBase(createRequest, access.userId()));
+                .flatMap(access -> access.isMaintainer()
+                        ? knowledgeBaseService.createKnowledgeBase(createRequest, access.userId(), false, true)
+                        : knowledgeBaseService.createKnowledgeBase(createRequest, access.userId()));
     }
 
     @PostMapping("/admin/bases")
@@ -65,7 +69,9 @@ public class KnowledgeController {
                                                                Authentication authentication) {
         return accessContextResolver.requireAdmin(authentication)
                 .then(accessContextResolver.requireExistingUserId(creatorId, "知识库归属用户不存在"))
-                .flatMap(validCreatorId -> knowledgeBaseService.createKnowledgeBase(createRequest, validCreatorId));
+                .flatMap(validCreatorId -> "MAINTAINER_ONLY".equalsIgnoreCase(createRequest.getVisibilityScope())
+                        ? knowledgeBaseService.createKnowledgeBase(createRequest, validCreatorId, true, true)
+                        : knowledgeBaseService.createKnowledgeBase(createRequest, validCreatorId));
     }
 
     @GetMapping("/bases")
@@ -74,8 +80,10 @@ public class KnowledgeController {
                                                      @RequestParam(defaultValue = "10") Integer size,
                                                      Authentication authentication) {
         return accessContextResolver.resolve(authentication)
-                .flatMapMany(access -> knowledgeBaseService.getKnowledgeBases(
-                        access.isAdmin() ? null : access.userId(), publicOnly, page, size));
+                .flatMapMany(access -> access.isMaintainer() && !access.isRecoveryAdmin()
+                        ? knowledgeBaseService.getKnowledgeBases(access.userId(), publicOnly, false, true, page, size)
+                        : knowledgeBaseService.getKnowledgeBases(
+                                access.isRecoveryAdmin() ? null : access.userId(), publicOnly, page, size));
     }
 
     @GetMapping("/admin/bases")
@@ -101,13 +109,17 @@ public class KnowledgeController {
     @GetMapping("/bases/{id}")
     public Mono<KnowledgeBaseDto> getKnowledgeBase(@PathVariable Long id, Authentication authentication) {
         return accessContextResolver.resolve(authentication)
-                .flatMap(access -> knowledgeBaseService.getKnowledgeBase(id, access.userId(), access.isAdmin()));
+                .flatMap(access -> access.isMaintainer() && !access.isRecoveryAdmin()
+                        ? knowledgeBaseService.getKnowledgeBase(id, access.userId(), false, true)
+                        : knowledgeBaseService.getKnowledgeBase(id, access.userId(), access.isRecoveryAdmin()));
     }
 
     @GetMapping("/bases/{id}/stats")
     public Mono<KnowledgeBaseStatsDto> getKnowledgeBaseStats(@PathVariable Long id, Authentication authentication) {
         return accessContextResolver.resolve(authentication)
-                .flatMap(access -> knowledgeBaseService.getKnowledgeBaseStats(id, access.userId(), access.isAdmin()));
+                .flatMap(access -> access.isMaintainer() && !access.isRecoveryAdmin()
+                        ? knowledgeBaseService.getKnowledgeBaseStats(id, access.userId(), false, true)
+                        : knowledgeBaseService.getKnowledgeBaseStats(id, access.userId(), access.isRecoveryAdmin()));
     }
 
     @PutMapping("/bases/{id}")
@@ -115,22 +127,24 @@ public class KnowledgeController {
                                                        @Valid @RequestBody KnowledgeBaseCreateDto updateRequest,
                                                        Authentication authentication) {
         return accessContextResolver.resolve(authentication)
-                .flatMap(access -> knowledgeBaseService.updateKnowledgeBase(
-                        id, updateRequest, access.userId(), access.isAdmin()));
+                .flatMap(access -> access.isMaintainer() && !access.isRecoveryAdmin()
+                        ? knowledgeBaseService.updateKnowledgeBase(id, updateRequest, access.userId(), false, true)
+                        : knowledgeBaseService.updateKnowledgeBase(id, updateRequest, access.userId(), access.isRecoveryAdmin()));
     }
 
     @DeleteMapping("/bases/{id}")
     public Mono<org.springframework.http.ResponseEntity<org.example.ai_agent.document.domain.CleanupOperation>> deleteKnowledgeBase(@PathVariable Long id, Authentication authentication) {
         return accessContextResolver.resolve(authentication)
-                .flatMap(access -> cleanup.deleteKnowledgeBase(id, access.userId(), access.isAdmin()))
+                .flatMap(access -> cleanup.deleteKnowledgeBase(id, access.userId(), access.isRecoveryAdmin()))
                 .map(operation -> org.springframework.http.ResponseEntity.accepted().body(operation));
     }
 
     @GetMapping("/bases/{id}/exists")
     public Mono<Boolean> checkKnowledgeBaseExists(@PathVariable Long id, Authentication authentication) {
         return accessContextResolver.resolve(authentication)
-                .flatMap(access -> knowledgeBaseService
-                        .getAuthorizedKnowledgeBase(id, access.userId(), access.isAdmin(), false)
+                .flatMap(access -> (access.isMaintainer() && !access.isRecoveryAdmin()
+                        ? knowledgeBaseService.getAuthorizedKnowledgeBase(id, access.userId(), false, true, false)
+                        : knowledgeBaseService.getAuthorizedKnowledgeBase(id, access.userId(), access.isRecoveryAdmin(), false))
                         .thenReturn(Boolean.TRUE));
     }
 }

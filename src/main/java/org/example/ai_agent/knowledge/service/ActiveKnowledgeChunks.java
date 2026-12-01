@@ -25,6 +25,15 @@ public class ActiveKnowledgeChunks {
                                     WHERE v.document_id = d.id AND v.generation > 1)))
             """;
 
+    private static final String VISIBILITY_SCOPE_GUARD = """
+              AND (
+                  :recoveryAdmin = TRUE
+                  OR k.visibility_scope = 'TEAM_ALL'
+                  OR (k.visibility_scope = 'MAINTAINER_ONLY' AND :maintainer = TRUE)
+                  OR (k.visibility_scope = 'PRIVATE' AND k.creator_id = :requesterUserId)
+              )
+            """;
+
     private final DatabaseClient database;
 
     public ActiveKnowledgeChunks(DatabaseClient database) {
@@ -40,6 +49,22 @@ public class ActiveKnowledgeChunks {
                         ? Mono.error(new IllegalStateException("RETRIEVAL_SCOPE_TOO_LARGE")) : Mono.just(ids));
     }
 
+    public Mono<List<Long>> ids(List<Long> knowledgeBaseIds,
+                                Long requesterUserId,
+                                boolean recoveryAdmin,
+                                boolean maintainer) {
+        if (knowledgeBaseIds == null || knowledgeBaseIds.isEmpty()) return Mono.just(List.of());
+        long effectiveUserId = requesterUserId != null && requesterUserId > 0 ? requesterUserId : -1L;
+        return database.sql(VISIBLE_CHUNKS + VISIBILITY_SCOPE_GUARD + "ORDER BY c.id LIMIT 60001")
+                .bind("ids", knowledgeBaseIds)
+                .bind("recoveryAdmin", recoveryAdmin)
+                .bind("maintainer", maintainer)
+                .bind("requesterUserId", effectiveUserId)
+                .map((row, metadata) -> row.get("id", Long.class)).all().collectList()
+                .flatMap(ids -> ids.size() > 60000
+                        ? Mono.error(new IllegalStateException("RETRIEVAL_SCOPE_TOO_LARGE")) : Mono.just(ids));
+    }
+
     Mono<Set<Long>> visibleCandidateIds(List<Long> knowledgeBaseIds, List<Long> chunkIds) {
         if (chunkIds.isEmpty()) {
             return Mono.just(Set.of());
@@ -47,6 +72,26 @@ public class ActiveKnowledgeChunks {
         return database.sql(VISIBLE_CHUNKS + "AND c.id IN (:chunkIds)")
                 .bind("ids", knowledgeBaseIds)
                 .bind("chunkIds", chunkIds)
+                .map((row, metadata) -> row.get("id", Long.class))
+                .all()
+                .collect(Collectors.toSet());
+    }
+
+    Mono<Set<Long>> visibleCandidateIds(List<Long> knowledgeBaseIds,
+                                        List<Long> chunkIds,
+                                        Long requesterUserId,
+                                        boolean recoveryAdmin,
+                                        boolean maintainer) {
+        if (chunkIds.isEmpty()) {
+            return Mono.just(Set.of());
+        }
+        long effectiveUserId = requesterUserId != null && requesterUserId > 0 ? requesterUserId : -1L;
+        return database.sql(VISIBLE_CHUNKS + VISIBILITY_SCOPE_GUARD + "AND c.id IN (:chunkIds)")
+                .bind("ids", knowledgeBaseIds)
+                .bind("chunkIds", chunkIds)
+                .bind("recoveryAdmin", recoveryAdmin)
+                .bind("maintainer", maintainer)
+                .bind("requesterUserId", effectiveUserId)
                 .map((row, metadata) -> row.get("id", Long.class))
                 .all()
                 .collect(Collectors.toSet());

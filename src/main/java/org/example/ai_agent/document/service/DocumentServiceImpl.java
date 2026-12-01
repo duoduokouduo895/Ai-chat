@@ -78,6 +78,13 @@ public class DocumentServiceImpl implements DocumentService {
     @Override
     public Mono<DocumentDto> uploadDocument(MultipartFile file, Long knowledgeBaseId, String parseMode,
                                             Boolean enableVectorization, Long requesterUserId, boolean isAdmin) {
+        return uploadDocument(file, knowledgeBaseId, parseMode, enableVectorization, requesterUserId, isAdmin, isAdmin);
+    }
+
+    @Override
+    public Mono<DocumentDto> uploadDocument(MultipartFile file, Long knowledgeBaseId, String parseMode,
+                                            Boolean enableVectorization, Long requesterUserId,
+                                            boolean recoveryAdmin, boolean maintainer) {
         return Mono.fromCallable(() -> {
             int fileNameLength = file.getOriginalFilename() == null ? 0 : file.getOriginalFilename().length();
             log.info("开始上传文档: fileNameLength={}, knowledgeBaseId={}, parseMode={}, enableVectorization={}",
@@ -89,15 +96,17 @@ public class DocumentServiceImpl implements DocumentService {
             }
             documentUploadValidator.validate(file, supportedTypes);
 
-            if (!isAdmin && (requesterUserId == null || requesterUserId <= 0)) {
+            if (!recoveryAdmin && (requesterUserId == null || requesterUserId <= 0)) {
                 throw new SecurityException("当前用户无权上传文档");
             }
             
             return file;
         })
         .flatMap(validatedFile -> {
-            return knowledgeBaseService.getAuthorizedKnowledgeBase(knowledgeBaseId, requesterUserId, isAdmin, true)
-                .then(uploadToOss(validatedFile, knowledgeBaseId));
+            Mono<org.example.ai_agent.knowledge.entity.KnowledgeBase> authCheck = maintainer && !recoveryAdmin
+                    ? knowledgeBaseService.getAuthorizedKnowledgeBase(knowledgeBaseId, requesterUserId, false, true, true)
+                    : knowledgeBaseService.getAuthorizedKnowledgeBase(knowledgeBaseId, requesterUserId, recoveryAdmin, true);
+            return authCheck.then(uploadToOss(validatedFile, knowledgeBaseId));
         })
         .flatMap(ossFileInfo -> saveDocumentRecordAndQueueIngestion(
                 file, knowledgeBaseId, parseMode, enableVectorization,
@@ -113,7 +122,16 @@ public class DocumentServiceImpl implements DocumentService {
     @Override
     public Flux<DocumentDto> getDocuments(Long knowledgeBaseId, Integer page, Integer size,
                                           Long requesterUserId, boolean isAdmin) {
-        return knowledgeBaseService.getAuthorizedKnowledgeBase(knowledgeBaseId, requesterUserId, isAdmin, false)
+        return getDocuments(knowledgeBaseId, page, size, requesterUserId, isAdmin, isAdmin);
+    }
+
+    @Override
+    public Flux<DocumentDto> getDocuments(Long knowledgeBaseId, Integer page, Integer size,
+                                          Long requesterUserId, boolean recoveryAdmin, boolean maintainer) {
+        Mono<org.example.ai_agent.knowledge.entity.KnowledgeBase> authCheck = maintainer && !recoveryAdmin
+                ? knowledgeBaseService.getAuthorizedKnowledgeBase(knowledgeBaseId, requesterUserId, false, true, false)
+                : knowledgeBaseService.getAuthorizedKnowledgeBase(knowledgeBaseId, requesterUserId, recoveryAdmin, false);
+        return authCheck
         .then(Mono.fromSupplier(() -> pageWindow(page, size, 10, 100)))
         .flatMapMany(window -> documentRepository.findSummariesByKnowledgeBaseId(
                 knowledgeBaseId, window.limit(), window.offset()))
@@ -167,7 +185,12 @@ public class DocumentServiceImpl implements DocumentService {
     
     @Override
     public Mono<DocumentDto> getDocument(Long id, Long requesterUserId, boolean isAdmin) {
-        return getAuthorizedDocument(id, requesterUserId, isAdmin, false)
+        return getDocument(id, requesterUserId, isAdmin, isAdmin);
+    }
+
+    @Override
+    public Mono<DocumentDto> getDocument(Long id, Long requesterUserId, boolean recoveryAdmin, boolean maintainer) {
+        return getAuthorizedDocument(id, requesterUserId, recoveryAdmin, maintainer, false)
             .flatMap(this::toEnrichedDto)
             .subscribeOn(Schedulers.boundedElastic());
     }
@@ -181,7 +204,12 @@ public class DocumentServiceImpl implements DocumentService {
     
     @Override
     public Mono<DocumentDto> reparseDocument(Long id, Long requesterUserId, boolean isAdmin) {
-        return getAuthorizedDocument(id, requesterUserId, isAdmin, true)
+        return reparseDocument(id, requesterUserId, isAdmin, isAdmin);
+    }
+
+    @Override
+    public Mono<DocumentDto> reparseDocument(Long id, Long requesterUserId, boolean recoveryAdmin, boolean maintainer) {
+        return getAuthorizedDocument(id, requesterUserId, recoveryAdmin, maintainer, true)
             .flatMap(document -> {
                 log.info("重新解析文档: id={}", id);
                 
@@ -203,7 +231,12 @@ public class DocumentServiceImpl implements DocumentService {
     
     @Override
     public Mono<DocumentDto> reEmbedDocument(Long id, Long requesterUserId, boolean isAdmin) {
-        return getAuthorizedDocument(id, requesterUserId, isAdmin, true)
+        return reEmbedDocument(id, requesterUserId, isAdmin, isAdmin);
+    }
+
+    @Override
+    public Mono<DocumentDto> reEmbedDocument(Long id, Long requesterUserId, boolean recoveryAdmin, boolean maintainer) {
+        return getAuthorizedDocument(id, requesterUserId, recoveryAdmin, maintainer, true)
             .flatMap(document -> {
                 log.info("重新向量化文档: id={}", id);
                 
@@ -485,12 +518,18 @@ public class DocumentServiceImpl implements DocumentService {
     }
 
     private Mono<KnowledgeDocument> getAuthorizedDocument(Long id, Long requesterUserId,
-                                                          boolean isAdmin, boolean requireWriteAccess) {
+                                                          boolean recoveryAdmin, boolean maintainer,
+                                                          boolean requireWriteAccess) {
         return documentRepository.findById(id)
             .switchIfEmpty(Mono.error(new IllegalArgumentException("文档不存在: id=" + id)))
-            .flatMap(document -> knowledgeBaseService
-                    .getAuthorizedKnowledgeBase(document.getKnowledgeBaseId(), requesterUserId, isAdmin, requireWriteAccess)
-                    .thenReturn(document));
+            .flatMap(document -> {
+                Mono<org.example.ai_agent.knowledge.entity.KnowledgeBase> auth = maintainer && !recoveryAdmin
+                        ? knowledgeBaseService.getAuthorizedKnowledgeBase(
+                                document.getKnowledgeBaseId(), requesterUserId, false, true, requireWriteAccess)
+                        : knowledgeBaseService.getAuthorizedKnowledgeBase(
+                                document.getKnowledgeBaseId(), requesterUserId, recoveryAdmin, requireWriteAccess);
+                return auth.thenReturn(document);
+            });
     }
 
     private PageWindow pageWindow(Integer page, Integer size, int defaultSize, int maxSize) {

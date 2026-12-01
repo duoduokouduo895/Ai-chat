@@ -1,9 +1,14 @@
 package org.example.ai_agent.auth.security;
 
+import org.example.ai_agent.auth.config.AuthPolicyProperties;
 import org.example.ai_agent.auth.entity.AdminUser;
 import org.example.ai_agent.auth.repository.AdminUserRepository;
 import org.example.ai_agent.auth.repository.UserRepository;
+import org.example.ai_agent.auth.service.TeamRoleService;
 import org.example.ai_agent.auth.service.TicketService;
+import org.example.ai_agent.common.domain.TeamRole;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -38,11 +43,15 @@ import java.util.stream.Collectors;
 @EnableWebFluxSecurity
 public class SecurityConfig {
 
+    public static final String PRINCIPAL_RECOVERY_ADMIN_AUTHORITY = "PRINCIPAL_RECOVERY_ADMIN";
+
     private final JwtUtil jwtUtil;
     private final UserRepository userRepository;
     private final AdminUserRepository adminUserRepository;
     private final TicketService ticketService;
     private final ReactiveStringRedisTemplate redisTemplate;
+    private final TeamRoleService teamRoleService;
+    private final AuthPolicyProperties authPolicyProperties;
     private final List<String> corsAllowedOrigins;
     private final boolean prometheusAuthEnabled;
     private final String prometheusUsername;
@@ -57,11 +66,47 @@ public class SecurityConfig {
                           @Value("${app.security.actuator.prometheus-auth-enabled:false}") boolean prometheusAuthEnabled,
                           @Value("${app.security.actuator.prometheus-username:}") String prometheusUsername,
                           @Value("${app.security.actuator.prometheus-password:}") String prometheusPassword) {
+        this(jwtUtil, userRepository, adminUserRepository, ticketService, redisTemplate,
+                (TeamRoleService) null, (AuthPolicyProperties) null,
+                corsAllowedOrigins, prometheusAuthEnabled, prometheusUsername, prometheusPassword);
+    }
+
+    @Autowired
+    public SecurityConfig(JwtUtil jwtUtil,
+                          UserRepository userRepository,
+                          AdminUserRepository adminUserRepository,
+                          TicketService ticketService,
+                          ReactiveStringRedisTemplate redisTemplate,
+                          ObjectProvider<TeamRoleService> teamRoleServiceProvider,
+                          ObjectProvider<AuthPolicyProperties> authPolicyPropertiesProvider,
+                          @Value("${app.security.cors.allowed-origins}") String corsAllowedOrigins,
+                          @Value("${app.security.actuator.prometheus-auth-enabled:false}") boolean prometheusAuthEnabled,
+                          @Value("${app.security.actuator.prometheus-username:}") String prometheusUsername,
+                          @Value("${app.security.actuator.prometheus-password:}") String prometheusPassword) {
+        this(jwtUtil, userRepository, adminUserRepository, ticketService, redisTemplate,
+                teamRoleServiceProvider != null ? teamRoleServiceProvider.getIfAvailable() : null,
+                authPolicyPropertiesProvider != null ? authPolicyPropertiesProvider.getIfAvailable() : null,
+                corsAllowedOrigins, prometheusAuthEnabled, prometheusUsername, prometheusPassword);
+    }
+
+    SecurityConfig(JwtUtil jwtUtil,
+                   UserRepository userRepository,
+                   AdminUserRepository adminUserRepository,
+                   TicketService ticketService,
+                   ReactiveStringRedisTemplate redisTemplate,
+                   TeamRoleService teamRoleService,
+                   AuthPolicyProperties authPolicyProperties,
+                   String corsAllowedOrigins,
+                   boolean prometheusAuthEnabled,
+                   String prometheusUsername,
+                   String prometheusPassword) {
         this.jwtUtil = jwtUtil;
         this.userRepository = userRepository;
         this.adminUserRepository = adminUserRepository;
         this.ticketService = ticketService;
         this.redisTemplate = redisTemplate;
+        this.teamRoleService = teamRoleService;
+        this.authPolicyProperties = authPolicyProperties;
         this.corsAllowedOrigins = Arrays.stream(corsAllowedOrigins.split(","))
                 .map(String::trim)
                 .filter(origin -> !origin.isEmpty())
@@ -92,8 +137,8 @@ public class SecurityConfig {
                 .formLogin(ServerHttpSecurity.FormLoginSpec::disable)
                 .logout(ServerHttpSecurity.LogoutSpec::disable)
                 .authorizeExchange(exchanges -> exchanges
-                        .pathMatchers("/api/users/register", "/api/users/login", "/api/users/guest").permitAll()
-                        .pathMatchers("/api/admin/auth/login").permitAll()
+                        .pathMatchers("/api/users/register", "/api/users/login", "/api/users/guest", "/api/users/auth-policy").permitAll()
+                        .pathMatchers("/api/admin/auth/login", "/api/admin/auth/recovery-login").permitAll()
                         .pathMatchers("/api/admin/**", "/api/knowledge/admin/**", "/api/conversations/admin/**").hasRole("ADMIN")
                         .pathMatchers("/actuator/health", "/actuator/info", "/actuator/prometheus").permitAll()
                         .pathMatchers("/api/diagnostic/**", "/actuator/**").hasRole("ADMIN")
@@ -148,7 +193,7 @@ public class SecurityConfig {
     private Mono<Authentication> loadAuthenticatedUser(String username, String credentials) {
         return userRepository.findByUsername(username)
                 .switchIfEmpty(Mono.error(new BadCredentialsException("Authenticated user does not exist")))
-                .map(user -> createAuthenticatedToken(user.getUsername(), user.getUserId(), credentials,
+                .flatMap(user -> buildUserAuthentication(user.getUsername(), user.getUserId(), credentials,
                         Boolean.TRUE.equals(user.getIsGuest())));
     }
 
@@ -157,8 +202,24 @@ public class SecurityConfig {
         return redisTemplate.hasKey(TokenRedisKeys.userRevoked(userId))
                 .flatMap(revoked -> Boolean.TRUE.equals(revoked)
                         ? Mono.error(new BadCredentialsException("User token has been revoked"))
-                        : Mono.just(createAuthenticatedToken(username, userId, credentials,
-                                guest)));
+                        : buildUserAuthentication(username, userId, credentials, guest));
+    }
+
+    private Mono<Authentication> buildUserAuthentication(String username, Long userId, String credentials,
+                                                         boolean guest) {
+        boolean selfHosted = authPolicyProperties != null && authPolicyProperties.isSelfHostedMode();
+        if (selfHosted && guest) {
+            return Mono.error(new BadCredentialsException("自托管模式已禁用游客会话"));
+        }
+        Mono<java.util.Set<TeamRole>> rolesMono = (!guest && teamRoleService != null && userId != null && userId > 0)
+                ? teamRoleService.findRolesByUserId(userId).defaultIfEmpty(Collections.emptySet())
+                : Mono.just(Collections.emptySet());
+        return rolesMono.flatMap(roles -> {
+            if (selfHosted && roles.isEmpty()) {
+                return Mono.error(new BadCredentialsException("当前账号未获得团队访问角色，请联系管理员开通"));
+            }
+            return Mono.just(createAuthenticatedToken(username, userId, credentials, guest, roles));
+        });
     }
 
     private Mono<Authentication> authenticateActiveAdmin(String username, Long adminId, String credentials) {
@@ -168,17 +229,26 @@ public class SecurityConfig {
                     if (!AdminUser.STATUS_ACTIVE.equalsIgnoreCase(admin.getStatus())) {
                         return Mono.error(new BadCredentialsException("Admin account is disabled"));
                     }
+                    if (adminId != null && admin.getAdminId() != null && !adminId.equals(admin.getAdminId())) {
+                        return Mono.error(new BadCredentialsException("Admin identity mismatch"));
+                    }
                     Long resolvedAdminId = admin.getAdminId() != null ? admin.getAdminId() : adminId;
                     return Mono.just(createAdminAuthenticationToken(
                             admin.getUsername(), resolvedAdminId, credentials));
                 });
     }
 
-    private Authentication createAuthenticatedToken(String username, Long userId, String credentials, boolean guest) {
+    private Authentication createAuthenticatedToken(String username, Long userId, String credentials,
+                                                    boolean guest, java.util.Set<TeamRole> roles) {
         List<SimpleGrantedAuthority> authorities = new ArrayList<>();
         authorities.add(new SimpleGrantedAuthority("ROLE_USER"));
         if (guest) {
             authorities.add(new SimpleGrantedAuthority("ROLE_GUEST"));
+        }
+        if (roles != null) {
+            for (TeamRole role : roles) {
+                authorities.add(new SimpleGrantedAuthority(role.authorityName()));
+            }
         }
         UsernamePasswordAuthenticationToken authenticationToken = new UsernamePasswordAuthenticationToken(
                 username,
@@ -190,10 +260,14 @@ public class SecurityConfig {
     }
 
     private Authentication createAdminAuthenticationToken(String username, Long adminId, String credentials) {
+        List<SimpleGrantedAuthority> authorities = List.of(
+                new SimpleGrantedAuthority("ROLE_ADMIN"),
+                new SimpleGrantedAuthority(PRINCIPAL_RECOVERY_ADMIN_AUTHORITY)
+        );
         UsernamePasswordAuthenticationToken authenticationToken = new UsernamePasswordAuthenticationToken(
                 username,
                 credentials,
-                Collections.singletonList(new SimpleGrantedAuthority("ROLE_ADMIN"))
+                authorities
         );
         authenticationToken.setDetails(adminId);
         return authenticationToken;

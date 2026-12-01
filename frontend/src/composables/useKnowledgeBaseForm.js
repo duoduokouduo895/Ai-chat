@@ -6,21 +6,26 @@ const defaultFormData = () => ({
   name: '',
   description: '',
   isPublic: false,
+  visibilityScope: 'PRIVATE',
   tags: [],
   status: 'ACTIVE',
   autoUpdate: true,
   enableRAG: true
 });
 
-const toFormData = (knowledgeBase) => ({
-  name: knowledgeBase?.name || '',
-  description: knowledgeBase?.description || '',
-  isPublic: knowledgeBase?.isPublic || false,
-  tags: Array.isArray(knowledgeBase?.tags) ? [...knowledgeBase.tags] : [],
-  status: knowledgeBase?.status || 'ACTIVE',
-  autoUpdate: knowledgeBase?.autoUpdate !== false,
-  enableRAG: knowledgeBase?.enableRAG !== false
-});
+const toFormData = (knowledgeBase) => {
+  const scope = knowledgeBase?.visibilityScope || (knowledgeBase?.isPublic ? 'TEAM_ALL' : 'PRIVATE');
+  return {
+    name: knowledgeBase?.name || '',
+    description: knowledgeBase?.description || '',
+    isPublic: scope === 'TEAM_ALL',
+    visibilityScope: scope,
+    tags: Array.isArray(knowledgeBase?.tags) ? [...knowledgeBase.tags] : [],
+    status: knowledgeBase?.status || 'ACTIVE',
+    autoUpdate: knowledgeBase?.autoUpdate !== false,
+    enableRAG: knowledgeBase?.enableRAG !== false
+  };
+};
 
 export function useKnowledgeBaseForm(props, emit) {
   const isSubmitting = ref(false);
@@ -64,7 +69,8 @@ export function useKnowledgeBaseForm(props, emit) {
       emit('save', {
         name: formData.name.trim(),
         description: formData.description.trim() || null,
-        isPublic: formData.isPublic,
+        visibilityScope: formData.visibilityScope,
+        isPublic: formData.visibilityScope === 'TEAM_ALL',
         tags: formData.tags,
         status: formData.status,
         autoUpdate: formData.autoUpdate,

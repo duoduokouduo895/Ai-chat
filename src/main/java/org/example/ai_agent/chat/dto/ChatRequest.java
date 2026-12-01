@@ -146,6 +146,10 @@ public class ChatRequest {
     @Builder.Default
     private Boolean adminRequest = false;
 
+    @JsonIgnore
+    @Builder.Default
+    private Boolean maintainerRequest = false;
+
     /**
      * 强类型认证信息在 Web Adapter 解析后写入；客户端不能指定该值。
      * ChatTurn 使用它避免 USER、GUEST、ADMIN 的相同数值 ID 发生幂等冲突。
@@ -227,5 +231,9 @@ public class ChatRequest {
 
     public boolean isAdminRequest() {
         return Boolean.TRUE.equals(adminRequest);
+    }
+
+    public boolean isMaintainerRequest() {
+        return Boolean.TRUE.equals(maintainerRequest);
     }
 }

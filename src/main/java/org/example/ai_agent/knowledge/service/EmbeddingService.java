@@ -80,6 +80,18 @@ public interface EmbeddingService {
                                                             Double minScore,
                                                             String modelId,
                                                             String indexName);
+
+    default Mono<List<EmbeddingSearchResult>> searchSimilarEmbeddings(Embedding queryEmbedding,
+                                                                      List<Long> knowledgeBaseIds,
+                                                                      Integer maxResults,
+                                                                      Double minScore,
+                                                                      String modelId,
+                                                                      String indexName,
+                                                                      Long requesterUserId,
+                                                                      boolean recoveryAdmin,
+                                                                      boolean maintainer) {
+        return searchSimilarEmbeddings(queryEmbedding, knowledgeBaseIds, maxResults, minScore, modelId, indexName);
+    }
     
     /**
      * 删除文档的所有向量

@@ -82,8 +82,9 @@ public class KnowledgeDocumentController {
                                           @RequestParam(defaultValue = "10") Integer size,
                                           Authentication authentication) {
         return accessContextResolver.resolve(authentication)
-                .flatMapMany(access -> documentService.getDocuments(
-                        knowledgeBaseId, page, size, access.userId(), access.isAdmin()));
+                .flatMapMany(access -> access.isMaintainer() && !access.isRecoveryAdmin()
+                        ? documentService.getDocuments(knowledgeBaseId, page, size, access.userId(), false, true)
+                        : documentService.getDocuments(knowledgeBaseId, page, size, access.userId(), access.isRecoveryAdmin()));
     }
 
     @GetMapping("/admin/documents")
@@ -105,13 +106,15 @@ public class KnowledgeDocumentController {
     @GetMapping("/documents/{id}")
     public Mono<DocumentDto> getDocument(@PathVariable Long id, Authentication authentication) {
         return accessContextResolver.resolve(authentication)
-                .flatMap(access -> documentService.getDocument(id, access.userId(), access.isAdmin()));
+                .flatMap(access -> access.isMaintainer() && !access.isRecoveryAdmin()
+                        ? documentService.getDocument(id, access.userId(), false, true)
+                        : documentService.getDocument(id, access.userId(), access.isRecoveryAdmin()));
     }
 
     @DeleteMapping("/documents/{id}")
     public Mono<org.springframework.http.ResponseEntity<org.example.ai_agent.document.domain.CleanupOperation>> deleteDocument(@PathVariable Long id, Authentication authentication) {
         return accessContextResolver.resolve(authentication)
-                .flatMap(access -> cleanup.deleteDocument(id, access.userId(), access.isAdmin()))
+                .flatMap(access -> cleanup.deleteDocument(id, access.userId(), access.isRecoveryAdmin()))
                 .map(operation -> org.springframework.http.ResponseEntity.accepted().body(operation));
     }
 
@@ -132,13 +135,17 @@ public class KnowledgeDocumentController {
     @PostMapping("/documents/{id}/reparse")
     public Mono<DocumentDto> reparseDocument(@PathVariable Long id, Authentication authentication) {
         return accessContextResolver.resolve(authentication)
-                .flatMap(access -> documentService.reparseDocument(id, access.userId(), access.isAdmin()));
+                .flatMap(access -> access.isMaintainer() && !access.isRecoveryAdmin()
+                        ? documentService.reparseDocument(id, access.userId(), false, true)
+                        : documentService.reparseDocument(id, access.userId(), access.isRecoveryAdmin()));
     }
 
     @PostMapping("/documents/{id}/re-embed")
     public Mono<DocumentDto> reEmbedDocument(@PathVariable Long id, Authentication authentication) {
         return accessContextResolver.resolve(authentication)
-                .flatMap(access -> documentService.reEmbedDocument(id, access.userId(), access.isAdmin()));
+                .flatMap(access -> access.isMaintainer() && !access.isRecoveryAdmin()
+                        ? documentService.reEmbedDocument(id, access.userId(), false, true)
+                        : documentService.reEmbedDocument(id, access.userId(), access.isRecoveryAdmin()));
     }
 
     @GetMapping("/documents/{id}/embedding-status")

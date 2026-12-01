@@ -15,8 +15,33 @@ import {
   markRegisteredSession
 } from './sessionStore.mjs';
 
+let cachedAuthPolicy = null;
+
 // 用户API服务
 export const userApiService = {
+  // 获取实例认证策略（区分自托管团队模式与公开模式）
+  getAuthPolicy: async ({ force = false } = {}) => {
+    if (cachedAuthPolicy && !force) {
+      return cachedAuthPolicy;
+    }
+    try {
+      const response = await apiClient.get('/users/auth-policy', { skipAuth: true });
+      const data = response?.data || {};
+      cachedAuthPolicy = {
+        selfHostedMode: Boolean(data.selfHostedMode),
+        publicRegistrationEnabled: data.publicRegistrationEnabled !== false,
+        guestLoginEnabled: data.guestLoginEnabled !== false
+      };
+      return cachedAuthPolicy;
+    } catch {
+      return {
+        selfHostedMode: false,
+        publicRegistrationEnabled: true,
+        guestLoginEnabled: true
+      };
+    }
+  },
+
   // 用户注册
   register: async (userData) => {
     try {

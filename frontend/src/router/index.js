@@ -32,7 +32,7 @@ const router = createRouter({
   routes
 });
 
-router.beforeEach((to, from, next) => {
+router.beforeEach(async (to, from, next) => {
   const isLoggedIn = userApiService.isLoggedIn();
 
   console.log(`Route guard: from=${from.path} to=${to.path} isLoggedIn=${isLoggedIn}`);
@@ -44,6 +44,11 @@ router.beforeEach((to, from, next) => {
     }
 
     if (to.path === '/') {
+      const policy = await userApiService.getAuthPolicy();
+      if (!policy.guestLoginEnabled) {
+        next('/login');
+        return;
+      }
       // 启动认证 Promise 门禁，供后续 API / 额度检查使用
       getAuthReadyPromise();
       MarketingPlatform().catch(() => {});
@@ -60,6 +65,14 @@ router.beforeEach((to, from, next) => {
 
     next('/login');
     return;
+  }
+
+  if (to.name === 'Register') {
+    const policy = await userApiService.getAuthPolicy();
+    if (!policy.publicRegistrationEnabled) {
+      next('/login');
+      return;
+    }
   }
 
   if (to.name === 'Login' || to.name === 'Register') {

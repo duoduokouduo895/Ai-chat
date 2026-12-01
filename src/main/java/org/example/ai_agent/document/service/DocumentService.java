@@ -32,6 +32,12 @@ public interface DocumentService {
     Mono<DocumentDto> uploadDocument(MultipartFile file, Long knowledgeBaseId,
                                      String parseMode, Boolean enableVectorization,
                                      Long requesterUserId, boolean isAdmin);
+
+    default Mono<DocumentDto> uploadDocument(MultipartFile file, Long knowledgeBaseId,
+                                             String parseMode, Boolean enableVectorization,
+                                             Long requesterUserId, boolean recoveryAdmin, boolean maintainer) {
+        return uploadDocument(file, knowledgeBaseId, parseMode, enableVectorization, requesterUserId, recoveryAdmin);
+    }
     
     /**
      * 获取知识库的文档列表
@@ -43,6 +49,11 @@ public interface DocumentService {
      */
     Flux<DocumentDto> getDocuments(Long knowledgeBaseId, Integer page, Integer size,
                                    Long requesterUserId, boolean isAdmin);
+
+    default Flux<DocumentDto> getDocuments(Long knowledgeBaseId, Integer page, Integer size,
+                                           Long requesterUserId, boolean recoveryAdmin, boolean maintainer) {
+        return getDocuments(knowledgeBaseId, page, size, requesterUserId, recoveryAdmin);
+    }
 
     /**
      * 获取全站文档列表（管理员视角）
@@ -73,6 +84,10 @@ public interface DocumentService {
      * @return 文档详情
      */
     Mono<DocumentDto> getDocument(Long id, Long requesterUserId, boolean isAdmin);
+
+    default Mono<DocumentDto> getDocument(Long id, Long requesterUserId, boolean recoveryAdmin, boolean maintainer) {
+        return getDocument(id, requesterUserId, recoveryAdmin);
+    }
     
     /**
      * 删除文档
@@ -89,6 +104,10 @@ public interface DocumentService {
      * @return 文档信息
      */
     Mono<DocumentDto> reparseDocument(Long id, Long requesterUserId, boolean isAdmin);
+
+    default Mono<DocumentDto> reparseDocument(Long id, Long requesterUserId, boolean recoveryAdmin, boolean maintainer) {
+        return reparseDocument(id, requesterUserId, recoveryAdmin);
+    }
     
     /**
      * 重新向量化文档
@@ -97,6 +116,10 @@ public interface DocumentService {
      * @return 文档信息
      */
     Mono<DocumentDto> reEmbedDocument(Long id, Long requesterUserId, boolean isAdmin);
+
+    default Mono<DocumentDto> reEmbedDocument(Long id, Long requesterUserId, boolean recoveryAdmin, boolean maintainer) {
+        return reEmbedDocument(id, requesterUserId, recoveryAdmin);
+    }
     
     /**
      * 检查文件类型是否支持

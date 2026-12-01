@@ -10,9 +10,23 @@ public interface HybridRetrievalService {
             String query, List<Long> knowledgeBaseIds, Integer maxResults, Double minSimilarity,
             Long requesterUserId, boolean isAdmin);
 
+    default Mono<org.example.ai_agent.knowledge.domain.RetrievalOutcome<RetrievalCandidate>> retrieveDetailed(
+            String query, List<Long> knowledgeBaseIds, Integer maxResults, Double minSimilarity,
+            Long requesterUserId, boolean recoveryAdmin, boolean maintainer) {
+        return retrieveDetailed(query, knowledgeBaseIds, maxResults, minSimilarity, requesterUserId, recoveryAdmin);
+    }
+
     Mono<List<RetrievalCandidate>> retrieve(String query, List<Long> knowledgeBaseIds,
                                             Integer maxResults, Double minSimilarity,
                                             Long requesterUserId, boolean isAdmin);
+
+    default Mono<List<RetrievalCandidate>> retrieve(String query, List<Long> knowledgeBaseIds,
+                                                    Integer maxResults, Double minSimilarity,
+                                                    Long requesterUserId, boolean recoveryAdmin, boolean maintainer) {
+        return retrieveDetailed(query, knowledgeBaseIds, maxResults, minSimilarity,
+                requesterUserId, recoveryAdmin, maintainer)
+                .map(org.example.ai_agent.knowledge.domain.RetrievalOutcome::candidates);
+    }
 
     record RetrievalCandidate(
             String embeddingId,

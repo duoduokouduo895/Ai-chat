@@ -177,9 +177,17 @@ public class ConversationServiceImpl implements ConversationService {
 
     @Override
     public Flux<Message> getMessagesByConversationId(Long conversationId, Long userId) {
+        return getMessagesByConversationId(conversationId, userId, false, false);
+    }
+
+    @Override
+    public Flux<Message> getMessagesByConversationId(Long conversationId, Long userId,
+                                                     boolean recoveryAdmin, boolean maintainer) {
         return getConversationById(conversationId, userId)
                 .flatMapMany(conversation -> messageRepository.findByConversationIdOrderByTimestampAsc(conversation.getId())
-                        .concatMap(message -> retrievalReader.attach(message, userId, false))
+                        .concatMap(message -> maintainer && !recoveryAdmin
+                                ? retrievalReader.attach(message, userId, false, true)
+                                : retrievalReader.attach(message, userId, recoveryAdmin))
                         .switchIfEmpty(Flux.defer(() -> {
                             logger.warn("Conversation {} for user {} exists but has no message records", conversation.getId(), userId);
                             return Flux.empty();

@@ -117,6 +117,37 @@ public interface KnowledgeBaseRepository extends ReactiveCrudRepository<Knowledg
      */
     Flux<KnowledgeBase> findByIsPublicAndStatusOrderByCreatedAtDesc(Boolean isPublic, String status, Pageable pageable);
     
+    @Query("""
+            SELECT *
+            FROM knowledge_bases
+            WHERE status = :status AND deletion_status = 'ACTIVE'
+              AND (
+                  visibility_scope = 'TEAM_ALL'
+                  OR (:maintainer = TRUE AND visibility_scope = 'MAINTAINER_ONLY')
+              )
+            ORDER BY created_at DESC
+            LIMIT :limit
+            """)
+    Flux<KnowledgeBase> findDefaultReadableForRag(boolean maintainer, String status, int limit);
+
+    @Query("""
+            SELECT *
+            FROM knowledge_bases
+            WHERE status = :status AND deletion_status = 'ACTIVE'
+              AND (
+                  (:publicOnly = TRUE AND visibility_scope = 'TEAM_ALL')
+                  OR (:publicOnly = FALSE AND (
+                      visibility_scope = 'TEAM_ALL'
+                      OR (:maintainer = TRUE AND visibility_scope = 'MAINTAINER_ONLY')
+                      OR (:creatorId IS NOT NULL AND visibility_scope = 'PRIVATE' AND creator_id = :creatorId)
+                  ))
+              )
+            ORDER BY created_at DESC
+            LIMIT :limit OFFSET :offset
+            """)
+    Flux<KnowledgeBase> findReadableForActor(Long creatorId, boolean maintainer, boolean publicOnly,
+                                             String status, int limit, long offset);
+
     /**
      * 查询指定用户创建的或公开的活跃知识库
      *

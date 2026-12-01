@@ -65,13 +65,23 @@ public class AiChatServiceImpl implements AiChatService {
     private Flux<ServerSentEvent<String>> handleClaim(ChatRequest request, ChatTurnLifecycle.Claim claim) {
         return switch (claim.kind()) {
             case OWNED -> executeOwnedRequest(request, claim);
-            case REPLAY -> Flux.concat(
-                    Flux.just(eventFactory.metadata(request)),
-                    Flux.just(eventFactory.status("正在重放已完成回答")),
-                    retrievalReader.read(claim.row().getRetrievalJson(), request.getUserId(), request.isAdminRequest())
-                            .map(eventFactory::retrieval),
-                    Flux.just(eventFactory.message(claim.assistantMessage().getContent())),
-                    Flux.just(eventFactory.complete(claim.turnId())));
+            case REPLAY -> {
+                Mono<ChatRetrievalReader.View> retrievalMono = request.isMaintainerRequest() && !request.isAdminRequest()
+                        ? retrievalReader.read(claim.row().getRetrievalJson(), request.getUserId(), false, true)
+                        : retrievalReader.read(claim.row().getRetrievalJson(), request.getUserId(), request.isAdminRequest());
+                yield Flux.concat(
+                        Flux.just(eventFactory.metadata(request)),
+                        Flux.just(eventFactory.status("正在重放已完成回答")),
+                        retrievalMono
+                                .flatMapMany(view -> {
+                                    String content = view.containsRestrictedSource()
+                                            ? ChatRetrievalReader.RESTRICTED_ANSWER_PLACEHOLDER
+                                            : claim.assistantMessage().getContent();
+                                    return Flux.just(eventFactory.retrieval(view), eventFactory.message(content));
+                                })
+                                .switchIfEmpty(Flux.just(eventFactory.message(claim.assistantMessage().getContent()))),
+                        Flux.just(eventFactory.complete(claim.turnId())));
+            }
             case IN_PROGRESS -> Flux.error(ChatStreamClientException.requestInProgress());
             case FAILED -> Flux.error(ChatStreamClientException.previousRequestFailed(claim.row().getErrorCode()));
         };
@@ -136,8 +146,12 @@ public class AiChatServiceImpl implements AiChatService {
                             chatRequest.getConversationId(), chatRequest.getEffectiveModelId(),
                             chatRequest.getEstimatedInputTokens());
                     Flux<ServerSentEvent<String>> retrieval = chatRequest.getRetrievalContext() == null
-                            ? Flux.empty() : retrievalReader.read(ChatRetrievalSnapshots.encode(chatRequest.getRetrievalContext()),
-                                    chatRequest.getUserId(), chatRequest.isAdminRequest())
+                            ? Flux.empty()
+                            : (chatRequest.isMaintainerRequest() && !chatRequest.isAdminRequest()
+                                    ? retrievalReader.read(ChatRetrievalSnapshots.encode(chatRequest.getRetrievalContext()),
+                                            chatRequest.getUserId(), false, true)
+                                    : retrievalReader.read(ChatRetrievalSnapshots.encode(chatRequest.getRetrievalContext()),
+                                            chatRequest.getUserId(), chatRequest.isAdminRequest()))
                                     .flatMap(view -> view.sources().stream().anyMatch(source -> !source.available())
                                             ? Mono.error(ChatStreamClientException.retrievalUnavailable())
                                             : Mono.just(eventFactory.retrieval(view))).flux();

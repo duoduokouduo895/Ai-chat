@@ -97,8 +97,9 @@ public class KnowledgeDocumentUploadFacade {
                                             Boolean enableVectorization,
                                             Authentication authentication) {
         return accessContextResolver.requireUser(authentication)
-                .flatMap(access -> documentService.uploadDocument(
-                        file, knowledgeBaseId, parseMode, enableVectorization, access.userId(), false));
+                .flatMap(access -> access.isMaintainer()
+                        ? documentService.uploadDocument(file, knowledgeBaseId, parseMode, enableVectorization, access.userId(), false, true)
+                        : documentService.uploadDocument(file, knowledgeBaseId, parseMode, enableVectorization, access.userId(), false));
     }
 
     public Mono<DocumentBatchUploadDto> batchUploadDocuments(Long knowledgeBaseId,
@@ -122,8 +123,9 @@ public class KnowledgeDocumentUploadFacade {
         }
         return accessContextResolver.requireUser(authentication)
                 .flatMap(access -> Flux.fromArray(files)
-                        .flatMap(file -> documentService.uploadDocument(
-                                        file, knowledgeBaseId, parseMode, enableVectorization, access.userId(), false)
+                        .flatMap(file -> (access.isMaintainer()
+                                        ? documentService.uploadDocument(file, knowledgeBaseId, parseMode, enableVectorization, access.userId(), false, true)
+                                        : documentService.uploadDocument(file, knowledgeBaseId, parseMode, enableVectorization, access.userId(), false))
                                 .map(DocumentBatchUploadDto.SuccessDocument::new)
                                 .cast(Object.class)
                                 .onErrorReturn(new DocumentBatchUploadDto.FailedDocument(
@@ -158,14 +160,23 @@ public class KnowledgeDocumentUploadFacade {
                                              Authentication authentication) {
         return accessContextResolver.requireUser(authentication)
                 .flatMap(access -> uploadStagedFile(filePart, knowledgeBaseId, parseMode,
-                        enableVectorization, access.userId(), false));
+                        enableVectorization, access.userId(), false, access.isMaintainer()));
     }
 
     private Mono<DocumentDto> uploadStagedFile(FilePart filePart, Long knowledgeBaseId, String parseMode,
                                                 Boolean enableVectorization, Long uploaderId, boolean isAdmin) {
+        return uploadStagedFile(filePart, knowledgeBaseId, parseMode, enableVectorization, uploaderId, isAdmin, isAdmin);
+    }
+
+    private Mono<DocumentDto> uploadStagedFile(FilePart filePart, Long knowledgeBaseId, String parseMode,
+                                                Boolean enableVectorization, Long uploaderId,
+                                                boolean recoveryAdmin, boolean maintainer) {
         return Mono.usingWhen(formReader.stageToTemporaryFile(filePart),
-                stagedFile -> documentService.uploadDocument(stagedFile, knowledgeBaseId, parseMode,
-                        enableVectorization, uploaderId, isAdmin),
+                stagedFile -> maintainer && !recoveryAdmin
+                        ? documentService.uploadDocument(stagedFile, knowledgeBaseId, parseMode,
+                                enableVectorization, uploaderId, false, true)
+                        : documentService.uploadDocument(stagedFile, knowledgeBaseId, parseMode,
+                                enableVectorization, uploaderId, recoveryAdmin),
                 this::closeStagedFile,
                 (stagedFile, error) -> closeStagedFile(stagedFile),
                 this::closeStagedFile);

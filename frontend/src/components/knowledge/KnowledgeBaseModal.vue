@@ -58,13 +58,13 @@
 
         <!-- 可见性设置 -->
         <div class="form-group">
-          <label class="form-label">可见性设置</label>
+          <label class="form-label">可见范围</label>
           <div class="radio-group">
             <label class="radio-item">
               <input
-                v-model="formData.isPublic"
+                v-model="formData.visibilityScope"
                 type="radio"
-                :value="false"
+                value="PRIVATE"
                 class="radio-input"
               >
               <span class="radio-label">
@@ -77,16 +77,31 @@
             </label>
             <label class="radio-item">
               <input
-                v-model="formData.isPublic"
+                v-model="formData.visibilityScope"
                 type="radio"
-                :value="true"
+                value="TEAM_ALL"
                 class="radio-input"
               >
               <span class="radio-label">
                 <span class="radio-icon">🌐</span>
                 <span class="radio-text">
-                  <strong>公开</strong>
-                  <small>所有用户都可以查看和使用</small>
+                  <strong>团队手册（全体成员可见）</strong>
+                  <small>团队成员与维护者均可检索查阅</small>
+                </span>
+              </span>
+            </label>
+            <label class="radio-item">
+              <input
+                v-model="formData.visibilityScope"
+                type="radio"
+                value="MAINTAINER_ONLY"
+                class="radio-input"
+              >
+              <span class="radio-label">
+                <span class="radio-icon">🛠️</span>
+                <span class="radio-text">
+                  <strong>内部笔记（仅维护者可见）</strong>
+                  <small>仅维护者可检索查阅与维护</small>
                 </span>
               </span>
             </label>

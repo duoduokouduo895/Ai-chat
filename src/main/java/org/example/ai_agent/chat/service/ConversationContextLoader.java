@@ -13,8 +13,11 @@ import org.example.ai_agent.chat.repository.MessageRepository;
 import org.example.ai_agent.chat.assistant.AssistantInputBudget;
 import org.example.ai_agent.chat.memory.ArchivedTurn;
 import org.example.ai_agent.chat.memory.ConversationHistory;
+import org.example.ai_agent.chat.memory.ConversationMemory;
 import org.example.ai_agent.chat.memory.ConversationMemoryBlock;
 import org.example.ai_agent.chat.memory.ConversationMemoryService;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
@@ -22,18 +25,35 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 
 @Component
 public class ConversationContextLoader implements org.example.ai_agent.chat.domain.ConversationContext {
     private final MessageRepository messages;
     private final ModelCatalogProperties models;
     private final ConversationMemoryService memory;
+    private final ChatRetrievalReader retrievalReader;
 
     public ConversationContextLoader(MessageRepository messages, ModelCatalogProperties models,
                                      ConversationMemoryService memory) {
+        this(messages, models, memory, (ChatRetrievalReader) null);
+    }
+
+    @Autowired
+    public ConversationContextLoader(MessageRepository messages, ModelCatalogProperties models,
+                                     ConversationMemoryService memory,
+                                     ObjectProvider<ChatRetrievalReader> retrievalReaderProvider) {
+        this(messages, models, memory,
+                retrievalReaderProvider != null ? retrievalReaderProvider.getIfAvailable() : null);
+    }
+
+    public ConversationContextLoader(MessageRepository messages, ModelCatalogProperties models,
+                                     ConversationMemoryService memory,
+                                     ChatRetrievalReader retrievalReader) {
         this.messages = messages;
         this.models = models;
         this.memory = memory;
+        this.retrievalReader = retrievalReader;
     }
 
     public Mono<String> prepare(ChatRequest request, String input) {
@@ -41,14 +61,46 @@ public class ConversationContextLoader implements org.example.ai_agent.chat.doma
     }
 
     Mono<String> prepare(ChatRequest request, String input, ConversationHistory history) {
-        String question = request.getTrimmedMessage();
-        boolean recall = history.memory().hasArchive() && ConversationMemoryBlock.refersToEarlierConversation(question);
-        String query = request.getRetrievalContext() != null && request.getRetrievalContext().question() != null
-                ? request.getRetrievalContext().question() : question;
-        Mono<List<ArchivedTurn>> recalled = recall
-                ? memory.recall(request.getConversationId(), query, memory.properties().getRecallMaxResults(), "auto")
-                : Mono.just(List.of());
-        return recalled.map(hits -> prepareInput(request, input, history, hits));
+        Mono<Set<String>> restrictedTurnsMono = retrievalReader == null
+                ? Mono.just(Set.of())
+                : retrievalReader.findRestrictedTurnIds(
+                        request.getConversationId(),
+                        request.getUserId(),
+                        request.isAdminRequest(),
+                        request.isMaintainerRequest())
+                .defaultIfEmpty(Set.of());
+
+        return restrictedTurnsMono.flatMap(restrictedTurnIds -> {
+            ConversationHistory sanitized = redactRestrictedHistory(history, restrictedTurnIds);
+            String question = request.getTrimmedMessage();
+            boolean recall = restrictedTurnIds.isEmpty()
+                    && sanitized.memory().hasArchive()
+                    && ConversationMemoryBlock.refersToEarlierConversation(question);
+            String query = request.getRetrievalContext() != null && request.getRetrievalContext().question() != null
+                    ? request.getRetrievalContext().question() : question;
+            Mono<List<ArchivedTurn>> recalled = recall
+                    ? memory.recall(request.getConversationId(), query, memory.properties().getRecallMaxResults(), "auto")
+                    : Mono.just(List.of());
+            return recalled.map(hits -> prepareInput(request, input, sanitized, hits));
+        });
+    }
+
+    private ConversationHistory redactRestrictedHistory(ConversationHistory history, Set<String> restrictedTurnIds) {
+        if (restrictedTurnIds == null || restrictedTurnIds.isEmpty()) {
+            return history;
+        }
+        List<CompletedContextTurn> redactedTurns = history.turns().stream()
+                .map(turn -> turn.turnId() != null && restrictedTurnIds.contains(turn.turnId())
+                        ? new CompletedContextTurn(
+                                turn.turnId(),
+                                turn.userText(),
+                                ChatRetrievalReader.RESTRICTED_ANSWER_PLACEHOLDER,
+                                turn.completedAt(),
+                                turn.sequenceId())
+                        : turn)
+                .toList();
+        // 若会话包含降权后不可访问的受限轮次，不再向模型注入旧归档记忆摘要，防止摘要泄露内部笔记正文。
+        return new ConversationHistory(ConversationMemory.EMPTY, redactedTurns);
     }
 
     private String prepareInput(ChatRequest request, String input, ConversationHistory history,

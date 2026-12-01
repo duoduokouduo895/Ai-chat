@@ -1,7 +1,9 @@
 package org.example.ai_agent.knowledge.entity;
 
 import lombok.Data;
+import org.example.ai_agent.knowledge.domain.KnowledgeVisibilityScope;
 import org.springframework.data.annotation.Id;
+import org.springframework.data.relational.core.mapping.Column;
 import org.springframework.data.relational.core.mapping.Table;
 
 import java.time.LocalDateTime;
@@ -46,6 +48,22 @@ public class KnowledgeBase {
      * 是否公开(true:公开, false:私有)
      */
     private Boolean isPublic;
+
+    /**
+     * 团队可见范围(TEAM_ALL:全体成员可见, MAINTAINER_ONLY:仅维护者可见, PRIVATE:仅创建者可见)
+     */
+    @Column("visibility_scope")
+    private String visibilityScope;
+
+    public KnowledgeVisibilityScope resolvedVisibilityScope() {
+        return KnowledgeVisibilityScope.resolve(this.visibilityScope, this.isPublic);
+    }
+
+    public void applyVisibilityScope(KnowledgeVisibilityScope scope) {
+        KnowledgeVisibilityScope effective = scope != null ? scope : KnowledgeVisibilityScope.PRIVATE;
+        this.visibilityScope = effective.name();
+        this.isPublic = effective.toLegacyPublicFlag();
+    }
     
     /**
      * 知识库状态(ACTIVE:活跃, ARCHIVED:归档, DELETED:已删除)

@@ -1,11 +1,17 @@
 package org.example.ai_agent.knowledge.controller;
 
-import org.example.ai_agent.knowledge.service.KnowledgeBaseService;
+import org.example.ai_agent.auth.security.RequestActorResolver;
 import org.example.ai_agent.auth.service.ActorIdentityLookup;
+import org.example.ai_agent.common.domain.PrincipalSource;
+import org.example.ai_agent.common.domain.TeamRole;
+import org.example.ai_agent.knowledge.service.KnowledgeBaseService;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
-import org.example.ai_agent.auth.security.RequestActorResolver;
+
+import java.util.Collections;
+import java.util.EnumSet;
+import java.util.Set;
 
 @Component
 public class KnowledgeAccessContextResolver {
@@ -24,13 +30,17 @@ public class KnowledgeAccessContextResolver {
 
     public Mono<AccessContext> resolve(Authentication authentication) {
         return requestActorResolver.resolve(authentication)
-                .map(actor -> new AccessContext(actor.admin() ? actor.adminId() : actor.userId(), actor.admin()));
+                .map(actor -> new AccessContext(
+                        actor.isRecoveryAdmin() ? actor.adminId() : actor.userId(),
+                        actor.admin(),
+                        actor.source(),
+                        actor.roles()));
     }
 
     public Mono<AccessContext> requireUser(Authentication authentication) {
         return resolve(authentication)
                 .flatMap(access -> {
-                    if (access.isAdmin()) {
+                    if (access.isRecoveryAdmin()) {
                         return Mono.error(new SecurityException("管理员账号不能执行该操作"));
                     }
                     if (access.userId() == null || access.userId() <= 0) {
@@ -80,6 +90,31 @@ public class KnowledgeAccessContextResolver {
         return Long.parseLong(value.trim());
     }
 
-    public record AccessContext(Long userId, boolean isAdmin) {
+    public record AccessContext(Long userId,
+                                boolean isAdmin,
+                                PrincipalSource source,
+                                Set<TeamRole> roles) {
+
+        public AccessContext {
+            roles = roles == null || roles.isEmpty()
+                    ? Collections.emptySet()
+                    : Collections.unmodifiableSet(EnumSet.copyOf(roles));
+        }
+
+        public AccessContext(Long userId, boolean isAdmin) {
+            this(userId,
+                    isAdmin,
+                    isAdmin ? PrincipalSource.RECOVERY_ADMIN : PrincipalSource.USER,
+                    isAdmin ? Set.of(TeamRole.ADMIN) : Set.of());
+        }
+
+        /** 仅显式实例恢复账号（admin_users）返回 true；业务账号即使带 ADMIN 角色也不具备绕过维护者边界的特权。 */
+        public boolean isRecoveryAdmin() {
+            return source == PrincipalSource.RECOVERY_ADMIN;
+        }
+
+        public boolean isMaintainer() {
+            return roles.contains(TeamRole.MAINTAINER);
+        }
     }
 }

@@ -55,6 +55,9 @@ public class KnowledgeChunkDocument {
     @Field(type = FieldType.Boolean)
     private Boolean knowledgeBaseIsPublic;
 
+    @Field(type = FieldType.Keyword)
+    private String knowledgeBaseVisibilityScope;
+
     @Field(type = FieldType.Long)
     private Long documentUploaderId;
 

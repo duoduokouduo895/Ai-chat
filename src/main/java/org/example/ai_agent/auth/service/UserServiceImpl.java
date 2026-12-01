@@ -1,21 +1,33 @@
 package org.example.ai_agent.auth.service;
 
+import org.example.ai_agent.admin.dto.AdminUserItemDto;
+import org.example.ai_agent.auth.config.AuthPolicyProperties;
+import org.example.ai_agent.auth.dto.UserProfileDto;
 import org.example.ai_agent.auth.dto.UserRegistrationDto;
 import org.example.ai_agent.auth.entity.User;
 import org.example.ai_agent.auth.repository.UserRepository;
+import org.example.ai_agent.auth.security.RequestActorResolver;
+import org.example.ai_agent.common.domain.PrincipalSource;
+import org.example.ai_agent.common.domain.TeamRole;
 import org.example.ai_agent.search.service.SearchService;
 import org.example.ai_agent.auth.security.JwtUtil;
 import org.example.ai_agent.auth.security.TokenRedisKeys;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.util.EnumSet;
+import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -31,16 +43,41 @@ public class UserServiceImpl implements UserService {
     private final ReactiveStringRedisTemplate redisTemplate; // 注入 Redis 模板
     private final SearchService searchService; // 新增：注入SearchService
     private final RegisteredUserCleanupService registeredUserCleanupService;
+    private final TeamRoleService teamRoleService;
+    private final AuthPolicyProperties authPolicyProperties;
 
     public UserServiceImpl(UserRepository userRepository, PasswordEncoder passwordEncoder, JwtUtil jwtUtil,
                            ReactiveStringRedisTemplate redisTemplate, SearchService searchService,
                            RegisteredUserCleanupService registeredUserCleanupService) {
+        this(userRepository, passwordEncoder, jwtUtil, redisTemplate, searchService,
+                registeredUserCleanupService, (TeamRoleService) null, (AuthPolicyProperties) null);
+    }
+
+    @Autowired
+    public UserServiceImpl(UserRepository userRepository, PasswordEncoder passwordEncoder, JwtUtil jwtUtil,
+                           ReactiveStringRedisTemplate redisTemplate, SearchService searchService,
+                           RegisteredUserCleanupService registeredUserCleanupService,
+                           ObjectProvider<TeamRoleService> teamRoleServiceProvider,
+                           ObjectProvider<AuthPolicyProperties> authPolicyPropertiesProvider) {
+        this(userRepository, passwordEncoder, jwtUtil, redisTemplate, searchService,
+                registeredUserCleanupService,
+                teamRoleServiceProvider != null ? teamRoleServiceProvider.getIfAvailable() : null,
+                authPolicyPropertiesProvider != null ? authPolicyPropertiesProvider.getIfAvailable() : null);
+    }
+
+    UserServiceImpl(UserRepository userRepository, PasswordEncoder passwordEncoder, JwtUtil jwtUtil,
+                    ReactiveStringRedisTemplate redisTemplate, SearchService searchService,
+                    RegisteredUserCleanupService registeredUserCleanupService,
+                    TeamRoleService teamRoleService,
+                    AuthPolicyProperties authPolicyProperties) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         this.jwtUtil = jwtUtil;
         this.redisTemplate = redisTemplate;
-        this.searchService = searchService; // 新增
+        this.searchService = searchService;
         this.registeredUserCleanupService = registeredUserCleanupService;
+        this.teamRoleService = teamRoleService;
+        this.authPolicyProperties = authPolicyProperties;
     }
 
     @Override
@@ -81,10 +118,128 @@ public class UserServiceImpl implements UserService {
     public Mono<String> loginUser(String username, String password) {
         return userRepository.findByUsername(username)
                 .flatMap(user -> matchesPassword(password, user.getPassword())
-                        .flatMap(matched -> Boolean.TRUE.equals(matched)
-                                ? issueToken(user)
-                                : Mono.error(new SecurityException("用户名或密码无效"))))
+                        .flatMap(matched -> {
+                            if (!Boolean.TRUE.equals(matched)) {
+                                return Mono.error(new SecurityException("用户名或密码无效"));
+                            }
+                            if (isSelfHostedMode()) {
+                                if (Boolean.TRUE.equals(user.getIsGuest())) {
+                                    return Mono.error(new SecurityException("自托管模式已禁用游客账号登录"));
+                                }
+                                if (teamRoleService != null) {
+                                    return teamRoleService.findRolesByUserId(user.getUserId())
+                                            .defaultIfEmpty(Set.of())
+                                            .flatMap(roles -> roles.isEmpty()
+                                                    ? Mono.error(new SecurityException("该账号尚未加入团队，请联系管理员开通角色"))
+                                                    : issueToken(user));
+                                }
+                            }
+                            return issueToken(user);
+                        }))
                 .switchIfEmpty(Mono.error(new SecurityException("用户名或密码无效")));
+    }
+
+    @Override
+    @Transactional
+    public Mono<AdminUserItemDto> createTeamUserAsAdmin(String username, String rawPassword, String email,
+                                                        Set<TeamRole> roles, Long operatorUserId) {
+        String normalizedUsername = username == null ? "" : username.trim();
+        if (!StringUtils.hasText(normalizedUsername)) {
+            return Mono.error(new IllegalArgumentException("用户名不能为空"));
+        }
+        String normalizedEmail = StringUtils.hasText(email) ? email.trim() : null;
+        Set<TeamRole> grantedRoles = (roles == null || roles.isEmpty())
+                ? EnumSet.of(TeamRole.MEMBER)
+                : EnumSet.copyOf(roles);
+
+        return userRepository.existsByUsername(normalizedUsername)
+                .flatMap(usernameExists -> {
+                    if (Boolean.TRUE.equals(usernameExists)) {
+                        return Mono.error(new IllegalArgumentException("用户名已被占用"));
+                    }
+                    if (normalizedEmail == null) {
+                        return Mono.just(false);
+                    }
+                    return userRepository.existsByEmail(normalizedEmail);
+                })
+                .flatMap(emailExists -> {
+                    if (Boolean.TRUE.equals(emailExists)) {
+                        return Mono.error(new IllegalArgumentException("邮箱已被占用"));
+                    }
+                    return encodePassword(rawPassword)
+                            .flatMap(encoded -> {
+                                User user = new User();
+                                user.setUsername(normalizedUsername);
+                                user.setEmail(normalizedEmail);
+                                user.setPassword(encoded);
+                                user.setIsGuest(false);
+                                LocalDateTime now = LocalDateTime.now();
+                                user.setCreatedAt(now);
+                                user.setLastActiveAt(now);
+                                return userRepository.save(user);
+                            });
+                })
+                .flatMap(saved -> {
+                    Mono<Void> grant = teamRoleService != null
+                            ? teamRoleService.grantRoles(saved.getUserId(), grantedRoles, operatorUserId)
+                            : Mono.empty();
+                    return grant.thenReturn(toAdminUserItemDto(saved, grantedRoles));
+                });
+    }
+
+    @Override
+    public Mono<UserProfileDto> getCurrentUserProfile(RequestActorResolver.RequestActor actor) {
+        if (actor == null) {
+            return Mono.error(new SecurityException("当前用户未认证"));
+        }
+        if (actor.isRecoveryAdmin()) {
+            return Mono.just(new UserProfileDto(
+                    null,
+                    actor.username(),
+                    null,
+                    PrincipalSource.RECOVERY_ADMIN.name(),
+                    false,
+                    List.of(TeamRole.ADMIN.name())
+            ));
+        }
+        Long userId = actor.userId();
+        if (userId == null || userId <= 0) {
+            return Mono.error(new SecurityException("当前用户身份无效"));
+        }
+        Mono<Set<TeamRole>> rolesMono = teamRoleService != null
+                ? teamRoleService.findRolesByUserId(userId).defaultIfEmpty(Set.of())
+                : Mono.just(actor.roles());
+        return userRepository.findById(userId)
+                .switchIfEmpty(Mono.error(new SecurityException("当前用户不存在")))
+                .zipWith(rolesMono)
+                .map(tuple -> {
+                    User user = tuple.getT1();
+                    Set<TeamRole> roles = tuple.getT2();
+                    return new UserProfileDto(
+                            user.getUserId(),
+                            user.getUsername(),
+                            user.getEmail(),
+                            PrincipalSource.USER.name(),
+                            Boolean.TRUE.equals(user.getIsGuest()),
+                            roles.stream().map(Enum::name).sorted().toList()
+                    );
+                });
+    }
+
+    private boolean isSelfHostedMode() {
+        return authPolicyProperties != null && authPolicyProperties.isSelfHostedMode();
+    }
+
+    private AdminUserItemDto toAdminUserItemDto(User user, Set<TeamRole> roles) {
+        AdminUserItemDto dto = new AdminUserItemDto();
+        dto.setUserId(user.getUserId());
+        dto.setUsername(user.getUsername());
+        dto.setEmail(user.getEmail());
+        dto.setIsGuest(Boolean.TRUE.equals(user.getIsGuest()));
+        dto.setRoles(roles.stream().map(Enum::name).sorted().toList());
+        dto.setCreatedAt(user.getCreatedAt());
+        dto.setLastActiveAt(user.getLastActiveAt());
+        return dto;
     }
     
     @Override

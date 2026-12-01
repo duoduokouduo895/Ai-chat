@@ -49,9 +49,11 @@ class KnowledgeChunkSearchServiceImplTest {
         assertTrue(source.contains("\"documentParseStatus\":\"COMPLETED\""));
         assertTrue(source.contains("\"knowledgeBaseId\":[10,11]"));
         assertTrue(source.contains("\"chunkId\":[15,16]"));
+        assertTrue(source.contains("\"knowledgeBaseVisibilityScope\":\"TEAM_ALL\""));
         assertTrue(source.contains("\"knowledgeBaseIsPublic\":true"));
         assertTrue(source.contains("\"knowledgeBaseCreatorId\":99"));
-        assertTrue(source.contains("\"documentUploaderId\":99"));
+        assertTrue(source.contains("\"must_not\":[{\"term\":{\"knowledgeBaseVisibilityScope\":\"MAINTAINER_ONLY\"}}]"));
+        assertFalse(source.contains("\"documentUploaderId\":99"));
         assertTrue(source.contains("\"minimum_should_match\":1"));
     }
 
@@ -99,10 +101,10 @@ class KnowledgeChunkSearchServiceImplTest {
         var ranking = List.of(19L, 12L, 15L);
         when(elasticsearch.indexOps(KnowledgeChunkDocument.class)).thenReturn(index);
         when(index.exists()).thenReturn(Mono.just(true));
-        when(activeChunks.ids(baseIds)).thenReturn(Mono.just(List.of(12L, 15L, 19L, 20L)));
+        when(activeChunks.ids(baseIds, 99L, false, false)).thenReturn(Mono.just(List.of(12L, 15L, 19L, 20L)));
         var hits = Flux.just(hit(19L, 8.0F), hit(12L, 6.0F), hit(15L, 3.0F));
         when(elasticsearch.search(any(Query.class), eq(KnowledgeChunkDocument.class))).thenReturn(hits);
-        when(activeChunks.visibleCandidateIds(baseIds, ranking)).thenReturn(Mono.just(Set.of(19L, 15L)));
+        when(activeChunks.visibleCandidateIds(baseIds, ranking, 99L, false, false)).thenReturn(Mono.just(Set.of(19L, 15L)));
 
         var telemetry = new KnowledgeSearchTelemetry(new SimpleMeterRegistry(), new ObjectMapper());
         var service = new KnowledgeChunkSearchServiceImpl(null, elasticsearch, telemetry, activeChunks);
@@ -113,9 +115,9 @@ class KnowledgeChunkSearchServiceImplTest {
                 .verifyComplete();
 
         var calls = inOrder(activeChunks, elasticsearch);
-        calls.verify(activeChunks).ids(baseIds);
+        calls.verify(activeChunks).ids(baseIds, 99L, false, false);
         calls.verify(elasticsearch).search(any(Query.class), eq(KnowledgeChunkDocument.class));
-        calls.verify(activeChunks).visibleCandidateIds(baseIds, ranking);
+        calls.verify(activeChunks).visibleCandidateIds(baseIds, ranking, 99L, false, false);
         calls.verifyNoMoreInteractions();
     }
 

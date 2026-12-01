@@ -35,14 +35,22 @@ public class AssistantInputBuilder {
         }
 
         return contextLoader.load(request.getConversationId()).flatMap(history ->
-                queryRewriter.rewrite(request, history).flatMap(query -> ragService.retrieveContext(
-                        query,
-                        request.getKnowledgeBaseIds(),
-                        request.getMaxRetrievedDocs(),
-                        request.getMinSimilarity(),
-                        request.getUserId(),
-                        request.isAdminRequest()
-                ))
+                queryRewriter.rewrite(request, history).flatMap(query -> request.isMaintainerRequest() && !request.isAdminRequest()
+                        ? ragService.retrieveContext(
+                                query,
+                                request.getKnowledgeBaseIds(),
+                                request.getMaxRetrievedDocs(),
+                                request.getMinSimilarity(),
+                                request.getUserId(),
+                                false,
+                                true)
+                        : ragService.retrieveContext(
+                                query,
+                                request.getKnowledgeBaseIds(),
+                                request.getMaxRetrievedDocs(),
+                                request.getMinSimilarity(),
+                                request.getUserId(),
+                                request.isAdminRequest()))
                 .map(context -> {
                     request.setRetrievalContext(context);
                     if (context.status() == org.example.ai_agent.knowledge.domain.RetrievalOutcome.Status.UNAVAILABLE) {

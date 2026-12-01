@@ -59,8 +59,9 @@ public class AiController {
                         return Flux.error(new SecurityException("当前用户身份无效"));
                     }
                     chatRequest.setUserId(userId);
-                    chatRequest.setAdminRequest(actor.admin());
-                    chatRequest.setActorType(actor.admin() ? "ADMIN" : actor.guest() ? "GUEST" : "USER");
+                    chatRequest.setAdminRequest(actor.isRecoveryAdmin());
+                    chatRequest.setMaintainerRequest(actor.isMaintainer());
+                    chatRequest.setActorType(actor.isRecoveryAdmin() ? "ADMIN" : actor.guest() ? "GUEST" : "USER");
                     chatRequest.setModel(chatModelRoutingPolicy.resolve(chatRequest));
 
                     log.info("Chat request accepted: model={}, knowledgeBaseCount={}",

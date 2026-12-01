@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
 import org.example.ai_agent.document.domain.DocumentProcessingConstants;
+import org.example.ai_agent.knowledge.domain.KnowledgeVisibilityScope;
 import org.example.ai_agent.knowledge.entity.KnowledgeChunkDocument;
 import org.example.ai_agent.knowledge.dto.KnowledgeChunkIndexProjection;
 import org.example.ai_agent.knowledge.repository.KnowledgeDocumentChunkRepository;
@@ -54,14 +55,16 @@ public class KnowledgeChunkSearchServiceImpl implements KnowledgeChunkSearchServ
         int queryLength = request.query().length();
 
         return searchTelemetry.observe(ensureIndex()
-                .then(activeChunks.ids(request.authorizedKnowledgeBaseIds()))
+                .then(activeChunks.ids(request.authorizedKnowledgeBaseIds(),
+                        request.requesterUserId(), request.admin(), request.maintainer()))
                 .flatMapMany(ids -> ids.isEmpty() ? Flux.empty()
                         : elasticsearchOperations.search(buildSearchQuery(request, ids), KnowledgeChunkDocument.class))
                 .filter(hit -> hit.getContent().getChunkId() != null)
                 .map(hit -> new KnowledgeChunkSearchHit(hit.getContent(), hit.getScore()))
                 .collectList()
                 .flatMapMany(hits -> activeChunks.visibleCandidateIds(request.authorizedKnowledgeBaseIds(),
-                                hits.stream().map(hit -> hit.document().getChunkId()).toList())
+                                hits.stream().map(hit -> hit.document().getChunkId()).toList(),
+                                request.requesterUserId(), request.admin(), request.maintainer())
                         .flatMapMany(visibleIds -> Flux.fromIterable(hits)
                                 .filter(hit -> visibleIds.contains(hit.document().getChunkId()))))
                 .doOnComplete(() -> log.info("知识库 BM25 检索完成: queryLength={}, knowledgeBaseCount={}, maxResults={}",
@@ -198,10 +201,20 @@ public class KnowledgeChunkSearchServiceImpl implements KnowledgeChunkSearchServ
 
         if (!request.admin()) {
             List<Map<String, Object>> permissionShould = new ArrayList<>();
+            permissionShould.add(Map.of("term", Map.of("knowledgeBaseVisibilityScope", KnowledgeVisibilityScope.TEAM_ALL.name())));
             permissionShould.add(Map.of("term", Map.of("knowledgeBaseIsPublic", true)));
+            if (request.maintainer()) {
+                permissionShould.add(Map.of("term", Map.of("knowledgeBaseVisibilityScope", KnowledgeVisibilityScope.MAINTAINER_ONLY.name())));
+            }
             if (request.requesterUserId() != null && request.requesterUserId() > 0) {
-                permissionShould.add(Map.of("term", Map.of("knowledgeBaseCreatorId", request.requesterUserId())));
-                permissionShould.add(Map.of("term", Map.of("documentUploaderId", request.requesterUserId())));
+                Map<String, Object> privateOwnerFilter = new LinkedHashMap<>();
+                privateOwnerFilter.put("must", List.of(
+                        Map.of("term", Map.of("knowledgeBaseCreatorId", request.requesterUserId()))
+                ));
+                privateOwnerFilter.put("must_not", List.of(
+                        Map.of("term", Map.of("knowledgeBaseVisibilityScope", KnowledgeVisibilityScope.MAINTAINER_ONLY.name()))
+                ));
+                permissionShould.add(Map.of("bool", privateOwnerFilter));
             }
             Map<String, Object> permissionBool = new LinkedHashMap<>();
             permissionBool.put("should", permissionShould);
@@ -231,6 +244,8 @@ public class KnowledgeChunkSearchServiceImpl implements KnowledgeChunkSearchServ
     }
 
     private KnowledgeChunkDocument toDocument(KnowledgeChunkIndexProjection row) {
+        KnowledgeVisibilityScope scope = KnowledgeVisibilityScope.resolve(
+                row.getKnowledgeBaseVisibilityScope(), row.getKnowledgeBaseIsPublic());
         return new KnowledgeChunkDocument(
                 row.getChunkId().toString(),
                 row.getChunkId(),
@@ -243,7 +258,8 @@ public class KnowledgeChunkSearchServiceImpl implements KnowledgeChunkSearchServ
                 defaultText(row.getDocumentTitle(), "未知文档"),
                 defaultText(row.getKnowledgeBaseName(), "未知知识库"),
                 row.getKnowledgeBaseCreatorId(),
-                Boolean.TRUE.equals(row.getKnowledgeBaseIsPublic()),
+                scope.toLegacyPublicFlag(),
+                scope.name(),
                 row.getDocumentUploaderId(),
                 row.getKnowledgeBaseStatus(),
                 row.getDocumentParseStatus(),

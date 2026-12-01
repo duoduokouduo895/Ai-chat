@@ -25,6 +25,12 @@ public interface RagService {
      */
     Mono<KnowledgeSearchResultDto> searchKnowledge(KnowledgeSearchDto searchRequest,
                                                    Long requesterUserId, boolean isAdmin);
+
+    default Mono<KnowledgeSearchResultDto> searchKnowledge(KnowledgeSearchDto searchRequest,
+                                                           Long requesterUserId,
+                                                           boolean recoveryAdmin, boolean maintainer) {
+        return searchKnowledge(searchRequest, requesterUserId, recoveryAdmin);
+    }
     
     /**
      * 获取问题的相关上下文
@@ -38,6 +44,13 @@ public interface RagService {
     Mono<RetrievalContext> retrieveContext(String question, java.util.List<Long> knowledgeBaseIds,
                                            Integer maxResults, Double minSimilarity,
                                            Long requesterUserId, boolean isAdmin);
+
+    default Mono<RetrievalContext> retrieveContext(String question, java.util.List<Long> knowledgeBaseIds,
+                                                   Integer maxResults, Double minSimilarity,
+                                                   Long requesterUserId,
+                                                   boolean recoveryAdmin, boolean maintainer) {
+        return retrieveContext(question, knowledgeBaseIds, maxResults, minSimilarity, requesterUserId, recoveryAdmin);
+    }
     
     /**
      * 检索上下文信息

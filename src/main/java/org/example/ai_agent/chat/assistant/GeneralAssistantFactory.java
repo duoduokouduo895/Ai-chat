@@ -74,6 +74,7 @@ public class GeneralAssistantFactory {
         KnowledgeAssistantToolGateway toolGateway = new KnowledgeAssistantToolGateway(
                 chatRequest.getUserId(),
                 chatRequest.isAdminRequest(),
+                chatRequest.isMaintainerRequest(),
                 chatRequest.getKnowledgeBaseIds(),
                 knowledgeBaseService,
                 documentService,

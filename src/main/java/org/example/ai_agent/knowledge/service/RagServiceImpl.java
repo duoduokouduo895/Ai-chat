@@ -41,16 +41,25 @@ public class RagServiceImpl implements RagService {
     @Override
     public Mono<KnowledgeSearchResultDto> searchKnowledge(KnowledgeSearchDto searchRequest,
                                                           Long requesterUserId, boolean isAdmin) {
+        return searchKnowledge(searchRequest, requesterUserId, isAdmin, isAdmin);
+    }
+
+    @Override
+    public Mono<KnowledgeSearchResultDto> searchKnowledge(KnowledgeSearchDto searchRequest,
+                                                          Long requesterUserId,
+                                                          boolean recoveryAdmin, boolean maintainer) {
         long startTime = System.currentTimeMillis();
-        
-        return hybridRetrievalService.retrieveDetailed(
-                searchRequest.getQuery(),
-                searchRequest.getKnowledgeBaseIds(),
-                searchRequest.getMaxResults() != null ? searchRequest.getMaxResults() : defaultMaxResults,
-                searchRequest.getMinScore() != null ? searchRequest.getMinScore() : defaultMinScore,
-                requesterUserId,
-                isAdmin
-            )
+        Integer maxResults = searchRequest.getMaxResults() != null ? searchRequest.getMaxResults() : defaultMaxResults;
+        Double minScore = searchRequest.getMinScore() != null ? searchRequest.getMinScore() : defaultMinScore;
+        var retrieval = maintainer && !recoveryAdmin
+                ? hybridRetrievalService.retrieveDetailed(
+                        searchRequest.getQuery(), searchRequest.getKnowledgeBaseIds(),
+                        maxResults, minScore, requesterUserId, false, true)
+                : hybridRetrievalService.retrieveDetailed(
+                        searchRequest.getQuery(), searchRequest.getKnowledgeBaseIds(),
+                        maxResults, minScore, requesterUserId, recoveryAdmin);
+
+        return retrieval
         .map(searchResults -> {
             KnowledgeSearchResultDto result =
                     retrievalContextAssembler.toSearchResult(searchResults.candidates(), startTime);
@@ -68,16 +77,25 @@ public class RagServiceImpl implements RagService {
     public Mono<RetrievalContext> retrieveContext(String question, List<Long> knowledgeBaseIds, 
                                                   Integer maxResults, Double minSimilarity,
                                                   Long requesterUserId, boolean isAdmin) {
+        return retrieveContext(question, knowledgeBaseIds, maxResults, minSimilarity, requesterUserId, isAdmin, isAdmin);
+    }
+
+    @Override
+    public Mono<RetrievalContext> retrieveContext(String question, List<Long> knowledgeBaseIds, 
+                                                  Integer maxResults, Double minSimilarity,
+                                                  Long requesterUserId,
+                                                  boolean recoveryAdmin, boolean maintainer) {
         long startTime = System.currentTimeMillis();
         int questionLength = question == null ? 0 : question.length();
-        
-        return hybridRetrievalService.retrieveDetailed(
-                question,
-                knowledgeBaseIds,
-                maxResults != null ? maxResults : defaultMaxResults,
-                minSimilarity != null ? minSimilarity : defaultMinScore,
-                requesterUserId,
-                isAdmin)
+        Integer effectiveMax = maxResults != null ? maxResults : defaultMaxResults;
+        Double effectiveMin = minSimilarity != null ? minSimilarity : defaultMinScore;
+        var retrieval = maintainer && !recoveryAdmin
+                ? hybridRetrievalService.retrieveDetailed(
+                        question, knowledgeBaseIds, effectiveMax, effectiveMin, requesterUserId, false, true)
+                : hybridRetrievalService.retrieveDetailed(
+                        question, knowledgeBaseIds, effectiveMax, effectiveMin, requesterUserId, recoveryAdmin);
+
+        return retrieval
             .map(searchResults -> {
                 RetrievalContext context =
                         retrievalContextAssembler.toRetrievalContext(question, searchResults.candidates(), startTime);

@@ -188,6 +188,23 @@ public class EmbeddingServiceImpl implements EmbeddingService {
         });
     }
 
+    @Override
+    public Mono<List<EmbeddingService.EmbeddingSearchResult>> searchSimilarEmbeddings(
+            Embedding queryEmbedding, List<Long> knowledgeBaseIds, Integer maxResults, Double minScore,
+            String modelId, String indexName, Long requesterUserId, boolean recoveryAdmin, boolean maintainer) {
+        return activeChunks.ids(knowledgeBaseIds, requesterUserId, recoveryAdmin, maintainer).flatMap(ids -> {
+            if (ids.isEmpty()) {
+                return Mono.just(List.of());
+            }
+            return searchVisible(queryEmbedding, knowledgeBaseIds, maxResults, minScore, modelId, indexName, ids)
+                    .flatMap(results -> activeChunks.visibleCandidateIds(knowledgeBaseIds,
+                                    results.stream().map(EmbeddingService.EmbeddingSearchResult::chunkId).toList(),
+                                    requesterUserId, recoveryAdmin, maintainer)
+                            .map(visibleIds -> results.stream()
+                                    .filter(result -> visibleIds.contains(result.chunkId())).toList()));
+        });
+    }
+
     private Mono<List<EmbeddingService.EmbeddingSearchResult>> searchVisible(
             Embedding queryEmbedding, List<Long> knowledgeBaseIds, Integer maxResults, Double minScore,
             String modelId, String indexName, List<Long> visibleChunkIds) {

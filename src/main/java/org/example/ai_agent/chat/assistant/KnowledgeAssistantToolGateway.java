@@ -20,6 +20,7 @@ public class KnowledgeAssistantToolGateway {
 
     private final Long requesterUserId;
     private final boolean adminRequest;
+    private final boolean maintainerRequest;
     private final List<Long> selectedKnowledgeBaseIds;
     private final KnowledgeBaseService knowledgeBaseService;
     private final DocumentService documentService;
@@ -32,7 +33,7 @@ public class KnowledgeAssistantToolGateway {
                                          List<Long> selectedKnowledgeBaseIds,
                                          KnowledgeBaseService knowledgeBaseService,
                                          DocumentService documentService) {
-        this(requesterUserId, adminRequest, selectedKnowledgeBaseIds,
+        this(requesterUserId, adminRequest, adminRequest, selectedKnowledgeBaseIds,
                 knowledgeBaseService, documentService, null, 5, 0.3D);
     }
 
@@ -44,8 +45,22 @@ public class KnowledgeAssistantToolGateway {
                                          HybridRetrievalService hybridRetrievalService,
                                          int maxRetrievedDocs,
                                          double minSimilarity) {
+        this(requesterUserId, adminRequest, adminRequest, selectedKnowledgeBaseIds,
+                knowledgeBaseService, documentService, hybridRetrievalService, maxRetrievedDocs, minSimilarity);
+    }
+
+    public KnowledgeAssistantToolGateway(Long requesterUserId,
+                                         boolean adminRequest,
+                                         boolean maintainerRequest,
+                                         List<Long> selectedKnowledgeBaseIds,
+                                         KnowledgeBaseService knowledgeBaseService,
+                                         DocumentService documentService,
+                                         HybridRetrievalService hybridRetrievalService,
+                                         int maxRetrievedDocs,
+                                         double minSimilarity) {
         this.requesterUserId = requesterUserId;
         this.adminRequest = adminRequest;
+        this.maintainerRequest = maintainerRequest;
         this.selectedKnowledgeBaseIds = selectedKnowledgeBaseIds;
         this.knowledgeBaseService = knowledgeBaseService;
         this.documentService = documentService;
@@ -59,12 +74,20 @@ public class KnowledgeAssistantToolGateway {
             if (selectedKnowledgeBaseIds != null && !selectedKnowledgeBaseIds.isEmpty()) {
                 return Flux.fromIterable(selectedKnowledgeBaseIds)
                         .distinct()
-                        .concatMap(id -> knowledgeBaseService.getKnowledgeBase(id, requesterUserId, adminRequest))
+                        .concatMap(id -> maintainerRequest && !adminRequest
+                                ? knowledgeBaseService.getKnowledgeBase(id, requesterUserId, false, true)
+                                : knowledgeBaseService.getKnowledgeBase(id, requesterUserId, adminRequest))
                         .collectList()
                         .blockOptional(TOOL_TIMEOUT)
                         .orElseGet(List::of);
             }
 
+            if (maintainerRequest && !adminRequest) {
+                return knowledgeBaseService.getKnowledgeBases(requesterUserId, null, false, true, 0, 10)
+                        .collectList()
+                        .blockOptional(TOOL_TIMEOUT)
+                        .orElseGet(List::of);
+            }
             Long effectiveRequester = adminRequest ? null : requesterUserId;
             return knowledgeBaseService.getKnowledgeBases(effectiveRequester, null, 0, 10)
                     .collectList()
@@ -83,7 +106,9 @@ public class KnowledgeAssistantToolGateway {
         }
 
         try {
-            return documentService.getDocument(documentId, requesterUserId, adminRequest)
+            return (maintainerRequest && !adminRequest
+                    ? documentService.getDocument(documentId, requesterUserId, false, true)
+                    : documentService.getDocument(documentId, requesterUserId, adminRequest))
                     .blockOptional(TOOL_TIMEOUT);
         } catch (RuntimeException error) {
             log.warn("Assistant 文档状态工具查询失败: documentId={}, errorType={}",
@@ -103,9 +128,11 @@ public class KnowledgeAssistantToolGateway {
         }
 
         try {
-            RetrievalOutcome<HybridRetrievalService.RetrievalCandidate> outcome = hybridRetrievalService
-                    .retrieveDetailed(query.trim(), targetIds, maxRetrievedDocs, minSimilarity,
-                            requesterUserId, adminRequest)
+            RetrievalOutcome<HybridRetrievalService.RetrievalCandidate> outcome = (maintainerRequest && !adminRequest
+                    ? hybridRetrievalService.retrieveDetailed(query.trim(), targetIds, maxRetrievedDocs, minSimilarity,
+                            requesterUserId, false, true)
+                    : hybridRetrievalService.retrieveDetailed(query.trim(), targetIds, maxRetrievedDocs, minSimilarity,
+                            requesterUserId, adminRequest))
                     .blockOptional(TOOL_TIMEOUT)
                     .orElse(null);
             return outcome == null ? List.of() : outcome.candidates();

@@ -4,6 +4,10 @@ export function getAdminKnowledgeBasePage(params) {
   return http.get('/knowledge/admin/bases/page', { params })
 }
 
+export function updateKnowledgeBaseVisibility(knowledgeBaseId, payload) {
+  return http.put(`/knowledge/bases/${knowledgeBaseId}`, payload)
+}
+
 export function getKnowledgeDocumentList(knowledgeBaseId, params) {
   return http.get(`/knowledge/bases/${knowledgeBaseId}/documents`, { params })
 }

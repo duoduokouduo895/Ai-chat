@@ -27,8 +27,16 @@ public interface KnowledgeChunkSearchService {
             List<Long> authorizedKnowledgeBaseIds,
             Long requesterUserId,
             boolean admin,
+            boolean maintainer,
             int maxResults
     ) {
+        public SearchRequest(String query,
+                             List<Long> authorizedKnowledgeBaseIds,
+                             Long requesterUserId,
+                             boolean admin,
+                             int maxResults) {
+            this(query, authorizedKnowledgeBaseIds, requesterUserId, admin, admin, maxResults);
+        }
     }
 
     record KnowledgeChunkSearchHit(

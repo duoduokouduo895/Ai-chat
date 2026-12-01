@@ -26,9 +26,15 @@ public class KnowledgeBaseCreateDto {
     private String description;
     
     /**
-     * 是否公开
+     * 是否公开（兼容字段；若同时提供 visibilityScope 则以 visibilityScope 为准）
      */
     private Boolean isPublic;
+
+    /**
+     * 库级可见范围：TEAM_ALL / MAINTAINER_ONLY / PRIVATE
+     */
+    @Size(max = 32, message = "可见范围格式无效")
+    private String visibilityScope;
     
     /**
      * 使用的向量化模型

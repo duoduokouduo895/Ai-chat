@@ -1,12 +1,17 @@
 package org.example.ai_agent.auth.controller;
 
 import jakarta.validation.Valid;
+import org.example.ai_agent.auth.config.AuthPolicyProperties;
 import org.example.ai_agent.auth.dto.UserLoginDto;
+import org.example.ai_agent.auth.dto.UserProfileDto;
 import org.example.ai_agent.auth.dto.UserRegistrationDto;
+import org.example.ai_agent.auth.security.RequestActorResolver;
 import org.example.ai_agent.auth.service.UserService;
 import org.example.ai_agent.common.admission.ChatAdmissionException;
 import org.example.ai_agent.common.admission.GuestCreationAdmissionService;
 import org.example.ai_agent.auth.service.GuestUpgradeSessionException;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
@@ -24,16 +29,50 @@ public class UserController {
 
     private final UserService userService;
     private final GuestCreationAdmissionService guestCreationAdmissionService;
+    private final AuthPolicyProperties authPolicyProperties;
+    private final RequestActorResolver requestActorResolver;
 
     public UserController(UserService userService, GuestCreationAdmissionService guestCreationAdmissionService) {
-        this.userService = userService;
-        this.guestCreationAdmissionService = guestCreationAdmissionService;
+        this(userService, guestCreationAdmissionService, (AuthPolicyProperties) null, (RequestActorResolver) null);
     }
 
+    @Autowired
+    public UserController(UserService userService,
+                          GuestCreationAdmissionService guestCreationAdmissionService,
+                          ObjectProvider<AuthPolicyProperties> authPolicyPropertiesProvider,
+                          ObjectProvider<RequestActorResolver> requestActorResolverProvider) {
+        this(userService,
+                guestCreationAdmissionService,
+                authPolicyPropertiesProvider != null ? authPolicyPropertiesProvider.getIfAvailable() : null,
+                requestActorResolverProvider != null ? requestActorResolverProvider.getIfAvailable() : null);
+    }
 
+    UserController(UserService userService,
+                   GuestCreationAdmissionService guestCreationAdmissionService,
+                   AuthPolicyProperties authPolicyProperties,
+                   RequestActorResolver requestActorResolver) {
+        this.userService = userService;
+        this.guestCreationAdmissionService = guestCreationAdmissionService;
+        this.authPolicyProperties = authPolicyProperties;
+        this.requestActorResolver = requestActorResolver;
+    }
+
+    @GetMapping("/auth-policy")
+    public Mono<ResponseEntity<Map<String, Object>>> getAuthPolicy() {
+        boolean selfHosted = isSelfHostedMode();
+        Map<String, Object> response = new HashMap<>();
+        response.put("selfHostedMode", selfHosted);
+        response.put("publicRegistrationEnabled", !selfHosted);
+        response.put("guestLoginEnabled", !selfHosted);
+        return Mono.just(ResponseEntity.ok(response));
+    }
 
     @PostMapping("/register")
     public Mono<ResponseEntity<Map<String, Object>>> registerUser(@Valid @RequestBody UserRegistrationDto registrationDto) {
+        if (isSelfHostedMode()) {
+            return Mono.just(ResponseEntity.status(403)
+                    .body(errorResponse("当前实例已启用自托管团队模式，公开注册已关闭，请联系管理员开通账号")));
+        }
         return userService.registerUser(registrationDto)
                 .then(Mono.fromCallable(() -> {
                     Map<String, Object> response = new HashMap<>();
@@ -62,6 +101,10 @@ public class UserController {
             @Valid @RequestBody UserRegistrationDto registrationDto,
             @RequestHeader(HttpHeaders.AUTHORIZATION) String authorizationHeader,
             Authentication authentication) {
+        if (isSelfHostedMode()) {
+            return Mono.just(ResponseEntity.status(403)
+                    .body(errorResponse("当前实例已启用自托管团队模式，游客升级已关闭")));
+        }
         return resolveAuthenticatedUserId(authentication)
                 .flatMap(guestUserId -> userService.upgradeGuestUser(registrationDto, guestUserId, authorizationHeader))
                 .map(token -> {
@@ -116,6 +159,10 @@ public class UserController {
      */
     @PostMapping("/guest")
     public Mono<ResponseEntity<Map<String, Object>>> createGuestAndLogin(ServerWebExchange exchange) {
+        if (isSelfHostedMode()) {
+            return Mono.just(ResponseEntity.status(403)
+                    .body(errorResponse("当前实例已启用自托管团队模式，游客登录已关闭")));
+        }
         return guestCreationAdmissionService.admit(exchange)
                 .then(Mono.defer(userService::createGuestAndLogin))
                 .map(token -> {
@@ -163,19 +210,23 @@ public class UserController {
     }
 
     /**
-     * 获取当前认证用户的基本信息。
-     * 这是一个受保护的端点，用于前端验证token的有效性。
-     * @return 包含用户名的响应，如果token无效则返回401。
+     * 获取当前认证用户的基本信息与实时团队角色。
+     * 同时兼容既有前端心跳检测（响应体包含 username 字段）。
      */
     @GetMapping("/me")
-    public Mono<ResponseEntity<Map<String, String>>> getMe() {
+    public Mono<ResponseEntity<Object>> getMe() {
         return ReactiveSecurityContextHolder.getContext()
                 .map(SecurityContext::getAuthentication)
-                .map(Authentication::getName)
-                .map(username -> {
-                    Map<String, String> response = new HashMap<>();
-                    response.put("username", username);
-                    return ResponseEntity.ok(response);
+                .flatMap(authentication -> {
+                    if (requestActorResolver == null) {
+                        Map<String, String> response = new HashMap<>();
+                        response.put("username", authentication.getName());
+                        return Mono.just(ResponseEntity.ok().body((Object) response));
+                    }
+                    return requestActorResolver.resolve(authentication)
+                            .flatMap(userService::getCurrentUserProfile)
+                            .map(profile -> ResponseEntity.ok().body((Object) profile))
+                            .onErrorResume(SecurityException.class, ignored -> Mono.just(ResponseEntity.status(401).build()));
                 })
                 .defaultIfEmpty(ResponseEntity.status(401).build());
     }
@@ -186,6 +237,10 @@ public class UserController {
             return Mono.error(new SecurityException("当前游客会话无效"));
         }
         return Mono.just(userId.longValue());
+    }
+
+    private boolean isSelfHostedMode() {
+        return authPolicyProperties != null && authPolicyProperties.isSelfHostedMode();
     }
 
     private Map<String, Object> errorResponse(String message) {

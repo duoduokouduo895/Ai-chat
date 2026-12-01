@@ -64,8 +64,16 @@ public class ConversationController {
 
     @GetMapping("/{conversationId}/messages")
     public Flux<Message> getMessages(@PathVariable Long conversationId, Authentication authentication) {
-        return requestActorResolver.requireLegacyUserScopedActorId(authentication)
-                .flatMapMany(userId -> conversationService.getMessagesByConversationId(conversationId, userId));
+        return requestActorResolver.resolve(authentication)
+                .flatMapMany(actor -> {
+                    Long actorId = actor.userId() != null ? actor.userId() : actor.adminId();
+                    if (actorId == null || actorId <= 0) {
+                        return Flux.error(new SecurityException("当前用户身份无效"));
+                    }
+                    return actor.isMaintainer() && !actor.isRecoveryAdmin()
+                            ? conversationService.getMessagesByConversationId(conversationId, actorId, false, true)
+                            : conversationService.getMessagesByConversationId(conversationId, actorId);
+                });
     }
 
     @GetMapping("/recent")

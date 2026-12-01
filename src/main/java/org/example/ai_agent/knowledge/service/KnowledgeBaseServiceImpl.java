@@ -2,6 +2,7 @@ package org.example.ai_agent.knowledge.service;
 
 import lombok.extern.slf4j.Slf4j;
 import org.example.ai_agent.admin.dto.AdminPageDto;
+import org.example.ai_agent.knowledge.domain.KnowledgeVisibilityScope;
 import org.example.ai_agent.knowledge.dto.AdminKnowledgeBaseSummaryProjection;
 import org.example.ai_agent.knowledge.dto.KnowledgeBaseCreateDto;
 import org.example.ai_agent.knowledge.dto.KnowledgeBaseDto;
@@ -68,6 +69,12 @@ public class  KnowledgeBaseServiceImpl implements KnowledgeBaseService {
 
     @Override
     public Mono<KnowledgeBaseDto> createKnowledgeBase(KnowledgeBaseCreateDto createDto, Long creatorId) {
+        return createKnowledgeBase(createDto, creatorId, false, false);
+    }
+
+    @Override
+    public Mono<KnowledgeBaseDto> createKnowledgeBase(KnowledgeBaseCreateDto createDto, Long creatorId,
+                                                      boolean recoveryAdmin, boolean maintainer) {
         return Mono.fromCallable(() -> {
             int nameLength = createDto.getName() == null ? 0 : createDto.getName().length();
             log.info("开始创建知识库: nameLength={}", nameLength);
@@ -78,6 +85,11 @@ public class  KnowledgeBaseServiceImpl implements KnowledgeBaseService {
 
             if (creatorId == null) {
                 throw new IllegalArgumentException("创建者ID不能为空");
+            }
+
+            KnowledgeVisibilityScope requestedScope = parseRequestedScope(createDto, true);
+            if (requestedScope == KnowledgeVisibilityScope.MAINTAINER_ONLY && !recoveryAdmin && !maintainer) {
+                throw new SecurityException("仅维护者可创建仅维护者可见的知识库");
             }
 
             return toEntity(createDto, creatorId);
@@ -217,22 +229,59 @@ public class  KnowledgeBaseServiceImpl implements KnowledgeBaseService {
     }
 
     @Override
+    public Flux<KnowledgeBaseDto> getKnowledgeBases(Long creatorId, Boolean publicOnly,
+                                                    boolean recoveryAdmin, boolean maintainer,
+                                                    Integer page, Integer size) {
+        if (recoveryAdmin) {
+            return getKnowledgeBases(null, publicOnly, page, size);
+        }
+        if (!maintainer) {
+            return getKnowledgeBases(creatorId, publicOnly, page, size);
+        }
+        return Flux.defer(() -> {
+            final int finalPage = page != null && page >= 0 ? page : 0;
+            final int finalSize = size != null && size > 0 && size <= 100 ? size : 10;
+            long offset = (long) finalPage * finalSize;
+            return knowledgeBaseRepository.findReadableForActor(
+                            creatorId, true, Boolean.TRUE.equals(publicOnly), "ACTIVE", finalSize, offset)
+                    .map(this::toDto);
+        }).subscribeOn(Schedulers.boundedElastic());
+    }
+
+    @Override
     public Mono<KnowledgeBaseDto> getKnowledgeBase(Long id, Long requesterUserId, boolean isAdmin) {
-        return getAuthorizedKnowledgeBase(id, requesterUserId, isAdmin, false)
+        return getKnowledgeBase(id, requesterUserId, isAdmin, isAdmin);
+    }
+
+    @Override
+    public Mono<KnowledgeBaseDto> getKnowledgeBase(Long id, Long requesterUserId,
+                                                   boolean recoveryAdmin, boolean maintainer) {
+        return getAuthorizedKnowledgeBase(id, requesterUserId, recoveryAdmin, maintainer, false)
             .map(this::toDto)
-            .doOnSuccess(dto -> log.info("知识库访问鉴权通过: id={}, isAdmin={}", id, isAdmin))
-            .doOnError(error -> log.warn("知识库访问鉴权失败: id={}, isAdmin={}, errorType={}",
-                    id, isAdmin, error.getClass().getSimpleName()))
+            .doOnSuccess(dto -> log.info("知识库访问鉴权通过: id={}, recoveryAdmin={}, maintainer={}", id, recoveryAdmin, maintainer))
+            .doOnError(error -> log.warn("知识库访问鉴权失败: id={}, recoveryAdmin={}, maintainer={}, errorType={}",
+                    id, recoveryAdmin, maintainer, error.getClass().getSimpleName()))
             .subscribeOn(Schedulers.boundedElastic());
     }
 
     @Override
     public Mono<KnowledgeBaseDto> updateKnowledgeBase(Long id, KnowledgeBaseCreateDto updateDto,
                                                       Long requesterUserId, boolean isAdmin) {
-        return getAuthorizedKnowledgeBase(id, requesterUserId, isAdmin, true)
+        return updateKnowledgeBase(id, updateDto, requesterUserId, isAdmin, isAdmin);
+    }
+
+    @Override
+    public Mono<KnowledgeBaseDto> updateKnowledgeBase(Long id, KnowledgeBaseCreateDto updateDto,
+                                                      Long requesterUserId,
+                                                      boolean recoveryAdmin, boolean maintainer) {
+        return getAuthorizedKnowledgeBase(id, requesterUserId, recoveryAdmin, maintainer, true)
             .flatMap(existingKB -> {
+                KnowledgeVisibilityScope requestedScope = parseRequestedScope(updateDto, false);
+                if (requestedScope == KnowledgeVisibilityScope.MAINTAINER_ONLY && !recoveryAdmin && !maintainer) {
+                    return Mono.error(new SecurityException("仅维护者可将知识库设为仅维护者可见"));
+                }
                 // 检查名称是否重复（排除当前知识库）
-                if (!existingKB.getName().equals(updateDto.getName())) {
+                if (updateDto.getName() != null && !existingKB.getName().equals(updateDto.getName())) {
                     return knowledgeBaseRepository.findByName(updateDto.getName())
                         .hasElement()
                         .flatMap(exists -> {
@@ -269,10 +318,17 @@ public class  KnowledgeBaseServiceImpl implements KnowledgeBaseService {
     @Override
     public Mono<KnowledgeBase> getAuthorizedKnowledgeBase(Long id, Long requesterUserId,
                                                           boolean isAdmin, boolean requireWriteAccess) {
+        return getAuthorizedKnowledgeBase(id, requesterUserId, isAdmin, isAdmin, requireWriteAccess);
+    }
+
+    @Override
+    public Mono<KnowledgeBase> getAuthorizedKnowledgeBase(Long id, Long requesterUserId,
+                                                          boolean recoveryAdmin, boolean maintainer,
+                                                          boolean requireWriteAccess) {
         return (requireWriteAccess ? knowledgeBaseRepository.lockActiveById(id) : knowledgeBaseRepository.findById(id))
             .switchIfEmpty(Mono.error(new IllegalArgumentException("知识库不存在: id=" + id)))
             .flatMap(knowledgeBase -> {
-                if (isAdmin) {
+                if (recoveryAdmin) {
                     return Mono.just(knowledgeBase);
                 }
 
@@ -280,13 +336,16 @@ public class  KnowledgeBaseServiceImpl implements KnowledgeBaseService {
                     return Mono.error(new SecurityException("当前用户无权访问该知识库"));
                 }
 
+                KnowledgeVisibilityScope scope = knowledgeBase.resolvedVisibilityScope();
                 boolean owner = knowledgeBase.getCreatorId() != null
                         && knowledgeBase.getCreatorId().equals(requesterUserId);
-                if (owner) {
-                    return Mono.just(knowledgeBase);
-                }
 
-                if (!requireWriteAccess && Boolean.TRUE.equals(knowledgeBase.getIsPublic())) {
+                boolean allowed = switch (scope) {
+                    case TEAM_ALL -> !requireWriteAccess || maintainer || owner;
+                    case MAINTAINER_ONLY -> maintainer;
+                    case PRIVATE -> owner;
+                };
+                if (allowed) {
                     return Mono.just(knowledgeBase);
                 }
 
@@ -311,7 +370,13 @@ public class  KnowledgeBaseServiceImpl implements KnowledgeBaseService {
 
     @Override
     public Mono<KnowledgeBaseStatsDto> getKnowledgeBaseStats(Long id, Long requesterUserId, boolean isAdmin) {
-        return getAuthorizedKnowledgeBase(id, requesterUserId, isAdmin, false)
+        return getKnowledgeBaseStats(id, requesterUserId, isAdmin, isAdmin);
+    }
+
+    @Override
+    public Mono<KnowledgeBaseStatsDto> getKnowledgeBaseStats(Long id, Long requesterUserId,
+                                                             boolean recoveryAdmin, boolean maintainer) {
+        return getAuthorizedKnowledgeBase(id, requesterUserId, recoveryAdmin, maintainer, false)
             .flatMap(knowledgeBase -> documentRepository.summarizeByKnowledgeBaseId(id)
                     .defaultIfEmpty(new KnowledgeBaseDocumentStatsProjection())
                     .map(stats -> toStatsDto(knowledgeBase, stats)))
@@ -348,7 +413,9 @@ public class  KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         dto.setName(entity.getName());
         dto.setDescription(entity.getDescription());
         dto.setCreatorId(entity.getCreatorId());
-        dto.setIsPublic(entity.getIsPublic());
+        KnowledgeVisibilityScope scope = entity.resolvedVisibilityScope();
+        dto.setIsPublic(scope.toLegacyPublicFlag());
+        dto.setVisibilityScope(scope.name());
         dto.setStatus(entity.getStatus());
         dto.setDocumentCount(entity.getDocumentCount());
         dto.setVectorDimension(entity.getVectorDimension());
@@ -400,7 +467,7 @@ public class  KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         entity.setName(createDto.getName());
         entity.setDescription(createDto.getDescription());
         entity.setCreatorId(creatorId);
-        entity.setIsPublic(createDto.getIsPublic() != null ? createDto.getIsPublic() : false);
+        entity.applyVisibilityScope(parseRequestedScope(createDto, true));
         entity.setStatus("ACTIVE");
         entity.setDocumentCount(0);
 
@@ -431,8 +498,9 @@ public class  KnowledgeBaseServiceImpl implements KnowledgeBaseService {
             if (updateDto.getDescription() != null) {
                 entity.setDescription(updateDto.getDescription());
             }
-            if (updateDto.getIsPublic() != null) {
-                entity.setIsPublic(updateDto.getIsPublic());
+            KnowledgeVisibilityScope requestedScope = parseRequestedScope(updateDto, false);
+            if (requestedScope != null) {
+                entity.applyVisibilityScope(requestedScope);
             }
             if (updateDto.getEmbeddingModel() != null) {
                 entity.setEmbeddingModel(updateDto.getEmbeddingModel());
@@ -441,5 +509,21 @@ public class  KnowledgeBaseServiceImpl implements KnowledgeBaseService {
             entity.setUpdatedAt(LocalDateTime.now());
             return entity;
         });
+    }
+
+    private KnowledgeVisibilityScope parseRequestedScope(KnowledgeBaseCreateDto dto, boolean defaultPrivate) {
+        if (dto == null) {
+            return defaultPrivate ? KnowledgeVisibilityScope.PRIVATE : null;
+        }
+        if (StringUtils.hasText(dto.getVisibilityScope())) {
+            return KnowledgeVisibilityScope.parse(dto.getVisibilityScope())
+                    .orElseThrow(() -> new IllegalArgumentException("无效的知识库可见范围: " + dto.getVisibilityScope()));
+        }
+        if (dto.getIsPublic() != null) {
+            return Boolean.TRUE.equals(dto.getIsPublic())
+                    ? KnowledgeVisibilityScope.TEAM_ALL
+                    : KnowledgeVisibilityScope.PRIVATE;
+        }
+        return defaultPrivate ? KnowledgeVisibilityScope.PRIVATE : null;
     }
 }

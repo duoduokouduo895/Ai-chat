@@ -19,9 +19,19 @@
             </span>
             <button type="button" @click="openDocument(source)">查看当前文档</button>
           </template>
+          <template v-else-if="source.status === 'VERSION_RETIRED'">
+            <span class="source-label">
+              <span class="source-index">[{{ index + 1 }}]</span>
+              <span>
+                {{ source.documentTitle || '未命名文档' }}
+                <small>{{ source.knowledgeBaseName }} · 原版本已不可用</small>
+              </span>
+            </span>
+            <button type="button" @click="openDocument(source)">查看最新版</button>
+          </template>
           <span v-else class="source-unavailable">
             <span class="source-index">[{{ index + 1 }}]</span>
-            来源不可用<span class="source-caption"> · 已移除或当前无权访问</span>
+            该引用当前不可用
           </span>
         </li>
       </ul>

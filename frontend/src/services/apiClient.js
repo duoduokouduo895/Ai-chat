@@ -8,7 +8,7 @@ import { normalizeApiError } from './apiErrorService.js';
 // 此处不再导入router，以避免循环依赖
 // import router from '../router/index.js';
 
-const PUBLIC_AUTH_ENDPOINTS = ['/users/register', '/users/login', '/users/guest'];
+const PUBLIC_AUTH_ENDPOINTS = ['/users/register', '/users/login', '/users/guest', '/users/auth-policy'];
 
 const isPublicAuthRequest = (config = {}) => {
   if (config.skipAuth === true) {

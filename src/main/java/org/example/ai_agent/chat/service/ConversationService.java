@@ -13,6 +13,10 @@ import reactor.core.publisher.Mono;
     Mono<Message> addMessageToConversation(Message message);
     Flux<Message> getMessagesByConversationId(Long conversationId);
     Flux<Message> getMessagesByConversationId(Long conversationId, Long userId);
+    default Flux<Message> getMessagesByConversationId(Long conversationId, Long userId,
+                                                      boolean recoveryAdmin, boolean maintainer) {
+        return getMessagesByConversationId(conversationId, userId);
+    }
     Flux<ConversationWithPreview> getRecentConversationsWithPreview(Long userId);
     Flux<ConversationWithPreview> getAllRecentConversations(Integer page, Integer size);
     Mono<AdminPageDto<ConversationWithPreview>> getAllRecentConversationsPage(Integer page, Integer size,

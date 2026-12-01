@@ -73,16 +73,23 @@ public class HybridRetrievalServiceImpl implements HybridRetrievalService {
     @Override
     public Mono<RetrievalOutcome<RetrievalCandidate>> retrieveDetailed(String query, List<Long> knowledgeBaseIds,
             Integer maxResults, Double minSimilarity, Long requesterUserId, boolean isAdmin) {
-        return Mono.defer(() -> retrieveOutcome(query, knowledgeBaseIds, maxResults, minSimilarity, requesterUserId, isAdmin));
+        return retrieveDetailed(query, knowledgeBaseIds, maxResults, minSimilarity, requesterUserId, isAdmin, isAdmin);
+    }
+
+    @Override
+    public Mono<RetrievalOutcome<RetrievalCandidate>> retrieveDetailed(String query, List<Long> knowledgeBaseIds,
+            Integer maxResults, Double minSimilarity, Long requesterUserId, boolean recoveryAdmin, boolean maintainer) {
+        return Mono.defer(() -> retrieveOutcome(query, knowledgeBaseIds, maxResults, minSimilarity,
+                requesterUserId, recoveryAdmin, maintainer));
     }
 
     private Mono<RetrievalOutcome<RetrievalCandidate>> retrieveOutcome(String query, List<Long> knowledgeBaseIds,
-            Integer maxResults, Double minSimilarity, Long requesterUserId, boolean isAdmin) {
+            Integer maxResults, Double minSimilarity, Long requesterUserId, boolean recoveryAdmin, boolean maintainer) {
         long started = System.nanoTime();
         int finalMaxResults = maxResults != null && maxResults > 0 ? maxResults : 10;
         double finalMinSimilarity = minSimilarity != null ? minSimilarity : 0.7D;
 
-        return knowledgeBaseAccessResolver.resolveReadable(knowledgeBaseIds, requesterUserId, isAdmin)
+        return knowledgeBaseAccessResolver.resolveReadable(knowledgeBaseIds, requesterUserId, recoveryAdmin, maintainer)
                 .collectList()
                 .flatMap(knowledgeBases -> {
                     if (knowledgeBases.isEmpty()) {
@@ -93,12 +100,14 @@ public class HybridRetrievalServiceImpl implements HybridRetrievalService {
                     Mono<ChannelResult> vector = "bm25".equalsIgnoreCase(retrievalMode)
                             ? Mono.just(new ChannelResult(List.of(), new Channel("Vector", ChannelStatus.DISABLED, 0)))
                             : withRetrievalGuard("Vector", query,
-                                    Mono.defer(() -> vectorSearch(query, knowledgeBases, finalMinSimilarity, candidateLimit)),
+                                    Mono.defer(() -> vectorSearch(query, knowledgeBases, finalMinSimilarity, candidateLimit,
+                                            requesterUserId, recoveryAdmin, maintainer)),
                                     vectorTimeoutMs);
                     Mono<ChannelResult> bm25 = "vector".equalsIgnoreCase(retrievalMode)
                             ? Mono.just(new ChannelResult(List.of(), new Channel("BM25", ChannelStatus.DISABLED, 0)))
                             : withRetrievalGuard("BM25", query,
-                                    Mono.defer(() -> bm25Search(query, knowledgeBases, requesterUserId, isAdmin, candidateLimit)),
+                                    Mono.defer(() -> bm25Search(query, knowledgeBases, requesterUserId,
+                                            recoveryAdmin, maintainer, candidateLimit)),
                                     bm25TimeoutMs);
 
                     return Mono.zip(vector, bm25)
@@ -143,7 +152,8 @@ public class HybridRetrievalServiceImpl implements HybridRetrievalService {
     private record ChannelResult(List<RetrievalCandidate> candidates, Channel channel) { }
 
     private Mono<List<RetrievalCandidate>> vectorSearch(String query, List<KnowledgeBase> knowledgeBases,
-                                                        double minSimilarity, int candidateLimit) {
+                                                        double minSimilarity, int candidateLimit,
+                                                        Long requesterUserId, boolean recoveryAdmin, boolean maintainer) {
         Map<EmbeddingProfile, List<Long>> idsByProfile = new LinkedHashMap<>();
         for (KnowledgeBase knowledgeBase : knowledgeBases) {
             EmbeddingProfile profile = embeddingStoreRegistry.resolveProfile(knowledgeBase);
@@ -172,7 +182,10 @@ public class HybridRetrievalServiceImpl implements HybridRetrievalService {
                                     Math.max(1, Math.min(vectorTopK, candidateLimit)),
                                     minSimilarity,
                                     entry.getKey().modelAlias(),
-                                    entry.getKey().indexName());
+                                    entry.getKey().indexName(),
+                                    requesterUserId,
+                                    recoveryAdmin,
+                                    maintainer);
                         }))
                 .flatMapIterable(results -> results)
                 .map(this::fromVector)
@@ -181,14 +194,16 @@ public class HybridRetrievalServiceImpl implements HybridRetrievalService {
     }
 
     private Mono<List<RetrievalCandidate>> bm25Search(String query, List<KnowledgeBase> knowledgeBases,
-                                                      Long requesterUserId, boolean isAdmin, int candidateLimit) {
+                                                      Long requesterUserId, boolean recoveryAdmin, boolean maintainer,
+                                                      int candidateLimit) {
         List<Long> authorizedIds = knowledgeBases.stream().map(KnowledgeBase::getId).toList();
         double effectiveBm25MinScore = Math.max(0.0D, bm25MinScore);
         return knowledgeChunkSearchService.searchAuthorizedChunks(new KnowledgeChunkSearchService.SearchRequest(
                         query,
                         authorizedIds,
                         requesterUserId,
-                        isAdmin,
+                        recoveryAdmin,
+                        maintainer,
                         Math.max(1, Math.min(bm25TopK, candidateLimit))))
                 .filter(hit -> effectiveBm25MinScore <= 0.0D || hit.score() >= effectiveBm25MinScore)
                 .map(hit -> {

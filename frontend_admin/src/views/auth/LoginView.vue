@@ -11,6 +11,7 @@ const authStore = useAuthStore()
 
 const formRef = ref()
 const passwordVisible = ref(false)
+const recoveryMode = ref(false)
 const loginForm = reactive({
   username: '',
   password: '',
@@ -28,7 +29,7 @@ async function handleSubmit() {
   }
 
   try {
-    await authStore.login(loginForm)
+    await authStore.login(loginForm, { recovery: recoveryMode.value })
     ElMessage.success('登录成功')
 
     const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : '/dashboard'
@@ -81,8 +82,12 @@ async function handleSubmit() {
 
         <div class="rounded-xl border border-[var(--color-primary)]/10 bg-white p-8 shadow-xl shadow-[var(--color-primary)]/5 lg:p-12">
           <div class="mb-10">
-            <h2 class="mb-2 text-2xl font-bold text-slate-900">登录管理后台</h2>
-            <p class="text-slate-500">使用管理员账号继续。</p>
+            <h2 class="mb-2 text-2xl font-bold text-slate-900">
+              {{ recoveryMode ? '实例恢复登录' : '登录管理后台' }}
+            </h2>
+            <p class="text-slate-500">
+              {{ recoveryMode ? '使用实例恢复账号（admin_users）应急登录。' : '默认使用具有 ADMIN 角色的团队业务账号继续。' }}
+            </p>
           </div>
 
           <el-form ref="formRef" :model="loginForm" :rules="rules" label-position="top" hide-required-asterisk @submit.prevent>
@@ -152,9 +157,16 @@ async function handleSubmit() {
             </button>
           </el-form>
 
-          <div class="mt-8 border-t border-slate-100 pt-8">
-            <p class="text-center text-sm text-slate-500">
-              仅限授权管理员访问，所有关键操作会被记录。
+          <div class="mt-8 border-t border-slate-100 pt-6 text-center">
+            <button
+              type="button"
+              class="text-sm font-medium text-[var(--color-primary)] hover:underline"
+              @click="recoveryMode = !recoveryMode"
+            >
+              {{ recoveryMode ? '返回团队账号登录' : '实例恢复登录（admin_users）' }}
+            </button>
+            <p class="mt-3 text-xs text-slate-500">
+              两个入口严格隔离，不按用户名跨表回退。
             </p>
           </div>
         </div>
