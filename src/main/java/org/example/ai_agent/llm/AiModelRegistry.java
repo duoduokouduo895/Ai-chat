@@ -131,7 +131,7 @@ public class AiModelRegistry {
         }
         configuredModels = prepareMigrationCompatibleModels(configuredModels);
 
-        Map<String, StreamingChatModel> chatModels = new LinkedHashMap<>();
+        Map<String, StreamingChatModel> rawChatModels = new LinkedHashMap<>();
         Map<String, EmbeddingModel> embeddingModels = new LinkedHashMap<>();
         Map<String, ModelConfig> chatConfigs = new LinkedHashMap<>();
         Map<String, ModelConfig> embeddingConfigs = new LinkedHashMap<>();
@@ -144,7 +144,7 @@ public class AiModelRegistry {
 
             validateCommonConfig(alias, config);
             if (config.getType() == ModelType.CHAT) {
-                chatModels.put(alias, createChatModel(alias, config));
+                rawChatModels.put(alias, createChatModel(alias, config));
                 chatConfigs.put(alias, config);
                 chatMetadata.add(buildMetadata(alias, config));
             } else if (config.getType() == ModelType.EMBEDDING) {
@@ -153,6 +153,8 @@ public class AiModelRegistry {
                 embeddingConfigs.put(alias, config);
             }
         });
+
+        Map<String, StreamingChatModel> chatModels = wrapWithResilience(rawChatModels, chatConfigs);
 
         String defaultChatModel = resolveConfiguredDefault(
                 properties.getDefaultChatModel(), chatModels, ModelType.CHAT);
@@ -168,6 +170,42 @@ public class AiModelRegistry {
                 defaultChatModel,
                 defaultEmbeddingModel
         );
+    }
+
+    private Map<String, StreamingChatModel> wrapWithResilience(Map<String, StreamingChatModel> rawChatModels,
+                                                               Map<String, ModelConfig> chatConfigs) {
+        ModelCatalogProperties.Reliability reliability = properties.getReliability();
+        boolean breakerEnabled = reliability != null && reliability.isCircuitBreakerEnabled();
+        Map<String, StreamingChatModel> wrapped = new LinkedHashMap<>();
+        rawChatModels.forEach((alias, model) -> {
+            ModelConfig config = chatConfigs.get(alias);
+            String fallbackAlias = config != null && StringUtils.hasText(config.getFallbackModelAlias())
+                    ? config.getFallbackModelAlias().trim()
+                    : null;
+            StreamingChatModel fallbackModel = null;
+            if (fallbackAlias != null) {
+                if (alias.equals(fallbackAlias)) {
+                    throw new IllegalStateException("聊天模型不能将自身配置为降级备选模型: " + alias);
+                }
+                fallbackModel = rawChatModels.get(fallbackAlias);
+                if (fallbackModel == null) {
+                    throw new IllegalStateException("聊天模型降级备选不存在或未启用: " + alias + " -> " + fallbackAlias);
+                }
+            }
+            if (breakerEnabled || fallbackModel != null) {
+                int threshold = reliability != null ? reliability.getCircuitBreakerFailureThreshold() : 3;
+                long openMs = reliability != null ? reliability.getCircuitBreakerOpenDurationMs() : 30_000L;
+                wrapped.put(alias, new ResilientStreamingChatModel(
+                        model,
+                        alias,
+                        fallbackModel,
+                        fallbackAlias,
+                        new StreamingCircuitBreaker(threshold, Duration.ofMillis(openMs))));
+            } else {
+                wrapped.put(alias, model);
+            }
+        });
+        return wrapped;
     }
 
     private Map<String, ModelConfig> prepareMigrationCompatibleModels(Map<String, ModelConfig> source) {
@@ -211,10 +249,15 @@ public class AiModelRegistry {
             throw new IllegalStateException("聊天模型 max-tokens 必须大于 0: " + config.getProviderModelName());
         }
 
+        String effectiveBaseUrl = StringUtils.hasText(config.getBaseUrl())
+                ? config.getBaseUrl().trim() : properties.getBaseUrl();
+        String effectiveApiKey = StringUtils.hasText(config.getApiKey())
+                ? config.getApiKey().trim() : properties.getApiKey();
+
         StreamingChatModel model = OpenAiStreamingChatModel.builder()
                 .httpClientBuilder(new Utf8SpringRestClientBuilder(aiStreamingExecutor))
-                .baseUrl(properties.getBaseUrl())
-                .apiKey(properties.getApiKey())
+                .baseUrl(effectiveBaseUrl)
+                .apiKey(effectiveApiKey)
                 .modelName(config.getProviderModelName())
                 .temperature(config.getTemperature())
                 .maxTokens(config.getMaxTokens())
@@ -234,9 +277,13 @@ public class AiModelRegistry {
     }
 
     private EmbeddingModel createEmbeddingModel(ModelConfig config) {
+        String effectiveBaseUrl = StringUtils.hasText(config.getBaseUrl())
+                ? config.getBaseUrl().trim() : properties.getBaseUrl();
+        String effectiveApiKey = StringUtils.hasText(config.getApiKey())
+                ? config.getApiKey().trim() : properties.getApiKey();
         return OpenAiEmbeddingModel.builder()
-                .baseUrl(properties.getBaseUrl())
-                .apiKey(properties.getApiKey())
+                .baseUrl(effectiveBaseUrl)
+                .apiKey(effectiveApiKey)
                 .modelName(config.getProviderModelName())
                 .timeout(Duration.ofMillis(config.getTimeout()))
                 .build();

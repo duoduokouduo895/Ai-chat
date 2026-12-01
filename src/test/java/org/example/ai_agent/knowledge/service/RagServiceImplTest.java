@@ -1,7 +1,6 @@
 package org.example.ai_agent.knowledge.service;
 
 import org.example.ai_agent.knowledge.dto.KnowledgeSearchDto;
-import org.example.ai_agent.llm.AiModelRegistry;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
@@ -17,14 +16,11 @@ import static org.mockito.Mockito.when;
 class RagServiceImplTest {
 
     @Mock
-    private AiModelRegistry aiModelRegistry;
-    @Mock
     private HybridRetrievalService hybridRetrievalService;
 
     @Test
     void searchKnowledge_shouldAssembleFrontendSearchResult() {
         RagServiceImpl service = new RagServiceImpl(
-                aiModelRegistry,
                 hybridRetrievalService,
                 new RetrievalContextAssembler());
         KnowledgeSearchDto request = new KnowledgeSearchDto();
@@ -52,7 +48,6 @@ class RagServiceImplTest {
     @Test
     void retrieveContext_shouldAssemblePromptContext() {
         RagServiceImpl service = new RagServiceImpl(
-                aiModelRegistry,
                 hybridRetrievalService,
                 new RetrievalContextAssembler());
 
@@ -63,7 +58,7 @@ class RagServiceImplTest {
                 .assertNext(context -> {
                     org.junit.jupiter.api.Assertions.assertEquals("退款规则", context.question());
                     org.junit.jupiter.api.Assertions.assertEquals(1, context.documentCount());
-                    org.junit.jupiter.api.Assertions.assertTrue(context.contextText().contains("文档：测试文档"));
+                    org.junit.jupiter.api.Assertions.assertTrue(context.contextText().contains("[1] 文档：测试文档"));
                     org.junit.jupiter.api.Assertions.assertTrue(context.contextText().contains("内容：BM25 命中的内容"));
                 })
                 .verifyComplete();

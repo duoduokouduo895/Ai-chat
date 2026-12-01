@@ -1,7 +1,7 @@
 package org.example.ai_agent.knowledge.service;
 
-import com.alibaba.fastjson.JSONArray;
-import com.alibaba.fastjson.JSONObject;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
 import org.example.ai_agent.document.domain.DocumentProcessingConstants;
 import org.example.ai_agent.knowledge.entity.KnowledgeChunkDocument;
@@ -16,7 +16,10 @@ import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 @Slf4j
@@ -24,6 +27,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class KnowledgeChunkSearchServiceImpl implements KnowledgeChunkSearchService {
 
     private static final String KNOWLEDGE_BASE_STATUS_ACTIVE = "ACTIVE";
+    private static final ObjectMapper QUERY_MAPPER = new ObjectMapper();
 
     private final KnowledgeDocumentChunkRepository chunkRepository;
     private final ReactiveElasticsearchOperations elasticsearchOperations;
@@ -53,9 +57,13 @@ public class KnowledgeChunkSearchServiceImpl implements KnowledgeChunkSearchServ
                 .then(activeChunks.ids(request.authorizedKnowledgeBaseIds()))
                 .flatMapMany(ids -> ids.isEmpty() ? Flux.empty()
                         : elasticsearchOperations.search(buildSearchQuery(request, ids), KnowledgeChunkDocument.class))
-                .filterWhen(hit -> activeChunks.ids(request.authorizedKnowledgeBaseIds())
-                        .map(ids -> ids.contains(hit.getContent().getChunkId())))
+                .filter(hit -> hit.getContent().getChunkId() != null)
                 .map(hit -> new KnowledgeChunkSearchHit(hit.getContent(), hit.getScore()))
+                .collectList()
+                .flatMapMany(hits -> activeChunks.visibleCandidateIds(request.authorizedKnowledgeBaseIds(),
+                                hits.stream().map(hit -> hit.document().getChunkId()).toList())
+                        .flatMapMany(visibleIds -> Flux.fromIterable(hits)
+                                .filter(hit -> visibleIds.contains(hit.document().getChunkId()))))
                 .doOnComplete(() -> log.info("知识库 BM25 检索完成: queryLength={}, knowledgeBaseCount={}, maxResults={}",
                         queryLength, request.authorizedKnowledgeBaseIds().size(), request.maxResults()))
                 .onErrorResume(error -> {
@@ -73,8 +81,7 @@ public class KnowledgeChunkSearchServiceImpl implements KnowledgeChunkSearchServ
     @Override
     public Mono<Void> deleteVersionChunks(List<Long> chunkIds) {
         if (chunkIds.isEmpty()) return Mono.empty();
-        StringQuery query = new StringQuery(new JSONObject().fluentPut("terms",
-                new JSONObject().fluentPut("chunkId", chunkIds)).toJSONString());
+        StringQuery query = new StringQuery(toJson(Map.of("terms", Map.of("chunkId", chunkIds))));
         return elasticsearchOperations.delete(DeleteQuery.builder(query).build(), KnowledgeChunkDocument.class)
                 .then().onErrorResume(error -> isIndexMissing(error) ? Mono.empty() : Mono.error(error));
     }
@@ -177,60 +184,50 @@ public class KnowledgeChunkSearchServiceImpl implements KnowledgeChunkSearchServ
                 .flatMap(elasticsearchOperations::save);
     }
 
-    StringQuery buildSearchQuery(SearchRequest request) {
-        return buildSearchQuery(request, null);
-    }
+    StringQuery buildSearchQuery(SearchRequest request, List<Long> visibleChunkIds) {
+        Map<String, Object> boolClause = new LinkedHashMap<>();
+        List<Map<String, Object>> mustClauses = new ArrayList<>();
+        List<Map<String, Object>> filterClauses = new ArrayList<>();
 
-    private StringQuery buildSearchQuery(SearchRequest request, List<Long> visibleChunkIds) {
-        JSONObject boolClause = new JSONObject();
-        JSONArray mustClauses = new JSONArray();
-        JSONArray filterClauses = new JSONArray();
-        if (visibleChunkIds != null) {
-            filterClauses.add(new JSONObject().fluentPut("terms",
-                    new JSONObject().fluentPut("chunkId", visibleChunkIds)));
-        }
+        mustClauses.add(Map.of("match", Map.of("content", request.query())));
+        filterClauses.add(Map.of("terms", Map.of("chunkId", visibleChunkIds)));
 
-        mustClauses.add(new JSONObject().fluentPut("match",
-                new JSONObject().fluentPut("content", request.query())));
-
-        filterClauses.add(new JSONObject().fluentPut("term",
-                new JSONObject().fluentPut("knowledgeBaseStatus", KNOWLEDGE_BASE_STATUS_ACTIVE)));
-        filterClauses.add(new JSONObject().fluentPut("term",
-                new JSONObject().fluentPut("documentParseStatus", DocumentProcessingConstants.Status.COMPLETED)));
-        filterClauses.add(new JSONObject().fluentPut("terms",
-                new JSONObject().fluentPut("knowledgeBaseId", request.authorizedKnowledgeBaseIds())));
+        filterClauses.add(Map.of("term", Map.of("knowledgeBaseStatus", KNOWLEDGE_BASE_STATUS_ACTIVE)));
+        filterClauses.add(Map.of("term", Map.of("documentParseStatus", DocumentProcessingConstants.Status.COMPLETED)));
+        filterClauses.add(Map.of("terms", Map.of("knowledgeBaseId", request.authorizedKnowledgeBaseIds())));
 
         if (!request.admin()) {
-            JSONArray permissionShould = new JSONArray();
-            permissionShould.add(new JSONObject().fluentPut("term",
-                    new JSONObject().fluentPut("knowledgeBaseIsPublic", true)));
+            List<Map<String, Object>> permissionShould = new ArrayList<>();
+            permissionShould.add(Map.of("term", Map.of("knowledgeBaseIsPublic", true)));
             if (request.requesterUserId() != null && request.requesterUserId() > 0) {
-                permissionShould.add(new JSONObject().fluentPut("term",
-                        new JSONObject().fluentPut("knowledgeBaseCreatorId", request.requesterUserId())));
-                permissionShould.add(new JSONObject().fluentPut("term",
-                        new JSONObject().fluentPut("documentUploaderId", request.requesterUserId())));
+                permissionShould.add(Map.of("term", Map.of("knowledgeBaseCreatorId", request.requesterUserId())));
+                permissionShould.add(Map.of("term", Map.of("documentUploaderId", request.requesterUserId())));
             }
-            filterClauses.add(new JSONObject().fluentPut("bool",
-                    new JSONObject()
-                            .fluentPut("should", permissionShould)
-                            .fluentPut("minimum_should_match", 1)));
+            Map<String, Object> permissionBool = new LinkedHashMap<>();
+            permissionBool.put("should", permissionShould);
+            permissionBool.put("minimum_should_match", 1);
+            filterClauses.add(Map.of("bool", permissionBool));
         }
 
         boolClause.put("must", mustClauses);
         boolClause.put("filter", filterClauses);
 
-        StringQuery query = new StringQuery(new JSONObject()
-                .fluentPut("bool", boolClause)
-                .toJSONString());
+        StringQuery query = new StringQuery(toJson(Map.of("bool", boolClause)));
         query.setPageable(PageRequest.of(0, Math.max(1, request.maxResults())));
         return query;
     }
 
     DeleteQuery termDeleteQuery(String field, Object value) {
-        StringQuery query = new StringQuery(new JSONObject()
-                .fluentPut("term", new JSONObject().fluentPut(field, value))
-                .toJSONString());
+        StringQuery query = new StringQuery(toJson(Map.of("term", Map.of(field, value))));
         return DeleteQuery.builder(query).build();
+    }
+
+    private String toJson(Object value) {
+        try {
+            return QUERY_MAPPER.writeValueAsString(value);
+        } catch (JsonProcessingException error) {
+            throw new IllegalStateException("序列化 Elasticsearch 查询失败", error);
+        }
     }
 
     private KnowledgeChunkDocument toDocument(KnowledgeChunkIndexProjection row) {

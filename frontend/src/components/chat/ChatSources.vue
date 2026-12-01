@@ -2,16 +2,27 @@
   <section class="chat-sources" aria-label="本轮参考资料">
     <p v-if="retrieval.status === 'DEGRADED'" class="retrieval-note" role="status">部分检索通道暂不可用，本轮使用已取得的资料。</p>
     <p v-if="retrieval.status === 'EMPTY'" class="retrieval-note">资料不足：本轮未找到可用的知识库内容。</p>
-    <details v-if="retrieval.sources?.length">
+    <details v-if="retrieval.sources?.length" ref="detailsRef">
       <summary>本轮参考资料 · {{ retrieval.sources.length }}</summary>
-      <p class="source-caption">这些资料参与了本轮回答，不代表逐句引用已核验。</p>
+      <p class="source-caption">编号 [1]、[2] 对应回答中的行内引用，点击回答角标可定位来源。</p>
       <ul>
-        <li v-for="source in retrieval.sources" :key="`${source.documentId}:${source.chunkId}`">
+        <li
+          v-for="(source, index) in retrieval.sources"
+          :key="`${source.documentId}:${source.chunkId}`"
+          :ref="(el) => setItemRef(index + 1, el)"
+          :class="{ 'is-highlighted': highlightedIndex === index + 1 }"
+        >
           <template v-if="source.available">
-            <span>{{ source.documentTitle || '未命名文档' }}<small>{{ source.knowledgeBaseName }}</small></span>
+            <span class="source-label">
+              <span class="source-index">[{{ index + 1 }}]</span>
+              <span>{{ source.documentTitle || '未命名文档' }}<small>{{ source.knowledgeBaseName }}</small></span>
+            </span>
             <button type="button" @click="openDocument(source)">查看当前文档</button>
           </template>
-          <span v-else class="source-unavailable">来源不可用<span class="source-caption"> · 已移除或当前无权访问</span></span>
+          <span v-else class="source-unavailable">
+            <span class="source-index">[{{ index + 1 }}]</span>
+            来源不可用<span class="source-caption"> · 已移除或当前无权访问</span>
+          </span>
         </li>
       </ul>
     </details>
@@ -22,16 +33,36 @@
 </template>
 
 <script setup>
-import { ref } from 'vue';
+import { nextTick, ref, watch } from 'vue';
 import DocumentViewerModal from '../knowledge/DocumentViewerModal.vue';
 import { knowledgeApiService } from '@/services/knowledgeApi.js';
 
-defineProps({ retrieval: { type: Object, required: true } });
+const props = defineProps({
+  retrieval: { type: Object, required: true },
+  highlightedIndex: { type: Number, default: null }
+});
+const detailsRef = ref(null);
+const itemRefs = new Map();
 const document = ref(null);
 const content = ref('');
 const loading = ref(false);
 const error = ref('');
 let requestSequence = 0;
+
+const setItemRef = (index, el) => {
+  if (el) {
+    itemRefs.set(index, el);
+  } else {
+    itemRefs.delete(index);
+  }
+};
+
+watch(() => props.highlightedIndex, async (index) => {
+  if (!index || !detailsRef.value) return;
+  detailsRef.value.open = true;
+  await nextTick();
+  itemRefs.get(index)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+});
 
 const closeDocument = () => { requestSequence += 1; document.value = null; loading.value = false; };
 const openDocument = async (source) => {
@@ -70,7 +101,10 @@ summary { cursor: pointer; padding: 4px 0; color: var(--text-primary); }
 .source-caption, small { color: var(--text-muted); }
 .source-caption, .retrieval-note { margin: 4px 0 8px; }
 ul { padding: 0; margin: 8px 0 0; list-style: none; }
-li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 0; overflow-wrap: anywhere; }
+li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 8px; border-radius: 4px; overflow-wrap: anywhere; transition: background-color 0.2s ease, border-color 0.2s ease; border: 1px solid transparent; }
+li.is-highlighted { background: var(--accent-soft); border-color: var(--border-strong); }
+.source-label { display: inline-flex; align-items: flex-start; gap: 6px; min-width: 0; }
+.source-index { font-family: var(--font-mono); color: var(--text-primary); flex-shrink: 0; }
 small { display: block; }
 button { background: transparent; border: 1px solid var(--border-subtle); border-radius: 4px; padding: 6px 8px; color: var(--text-primary); cursor: pointer; flex-shrink: 0; font: inherit; min-height: 36px; }
 button:hover { background: var(--accent-soft); }

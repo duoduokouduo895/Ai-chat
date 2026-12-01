@@ -26,8 +26,14 @@ const props = defineProps({
   completed: {
     type: Boolean,
     default: true
+  },
+  maxCitations: {
+    type: Number,
+    default: 0
   }
 });
+
+const emit = defineEmits(['select-citation']);
 
 const contentRef = ref(null);
 
@@ -69,14 +75,26 @@ const renderedBlocks = computed(() => {
     return [];
   }
 
-  const blocks = renderer.renderSafeMarkdownBlocks(props.text, { completed: props.completed });
+  const blocks = renderer.renderSafeMarkdownBlocks(props.text, {
+    completed: props.completed,
+    maxCitations: props.maxCitations
+  });
   if (!props.completed && blocks.length > 0) {
     blocks[blocks.length - 1] = appendCaret(blocks[blocks.length - 1]);
   }
   return blocks;
 });
 
-async function handleCopyClick(event) {
+async function handleContentClick(event) {
+  const citationButton = event.target.closest('[data-citation-index]');
+  if (citationButton && contentRef.value?.contains(citationButton)) {
+    const index = Number(citationButton.dataset.citationIndex);
+    if (Number.isInteger(index) && index > 0) {
+      emit('select-citation', index);
+    }
+    return;
+  }
+
   const button = event.target.closest('[data-copy-code="true"]');
   if (!button || !contentRef.value?.contains(button)) {
     return;
@@ -95,11 +113,11 @@ async function handleCopyClick(event) {
 }
 
 onMounted(() => {
-  contentRef.value?.addEventListener('click', handleCopyClick);
+  contentRef.value?.addEventListener('click', handleContentClick);
 });
 
 onBeforeUnmount(() => {
-  contentRef.value?.removeEventListener('click', handleCopyClick);
+  contentRef.value?.removeEventListener('click', handleContentClick);
 });
 </script>
 
@@ -282,6 +300,30 @@ onBeforeUnmount(() => {
   max-height: 500px;
   background: transparent !important;
   color: inherit !important;
+}
+
+.message-content :deep(.citation-badge) {
+  background: var(--accent-soft);
+  border: 1px solid var(--border-subtle);
+  border-radius: 3px;
+  color: var(--text-primary);
+  cursor: pointer;
+  display: inline-block;
+  font-family: var(--font-mono);
+  font-size: 0.78em;
+  line-height: 1.25;
+  margin: 0 2px;
+  padding: 0 4px;
+  vertical-align: super;
+}
+
+.message-content :deep(.citation-badge:hover) {
+  border-color: var(--border-strong);
+}
+
+.message-content :deep(.citation-badge:focus-visible) {
+  outline: 2px solid var(--text-primary);
+  outline-offset: 2px;
 }
 
 .message-content::selection,

@@ -9,6 +9,7 @@ services:
     environment:
       SPRING_APPLICATION_NAME: ${AICHAT_SERVICE_NAME:?Set a mode-specific service name}
       SPRING_PROFILES_ACTIVE: prod
+      TZ: ${TZ:-Asia/Shanghai}
       # External configuration mounted read-only below: application.properties plus
       # secrets/ holding one property per file (Spring configtree).
       AICHAT_CONFIG_DIR: /opt/aichat/config

@@ -80,8 +80,8 @@ public class RetryingStreamingChatModel implements StreamingChatModel {
 
             @Override
             public void onError(Throwable error) {
-                if (!streamed.get() && attempt < maxAttempts && isRetryableIoError(error)) {
-                    log.warn("AI模型调用发生可重试网络异常: alias={}, attempt={}/{}, error={}",
+                if (!streamed.get() && attempt < maxAttempts && isRetryableProviderError(error)) {
+                    log.warn("AI模型调用发生可重试异常: alias={}, attempt={}/{}, error={}",
                             alias, attempt, maxAttempts, rootMessage(error));
                     CompletableFuture
                             .runAsync(() -> chat(chatRequest, handler, attempt + 1),
@@ -97,7 +97,7 @@ public class RetryingStreamingChatModel implements StreamingChatModel {
         });
     }
 
-    private boolean isRetryableIoError(Throwable error) {
+    static boolean isRetryableProviderError(Throwable error) {
         Throwable current = error;
         while (current != null) {
             if (current instanceof UnknownHostException
@@ -107,19 +107,35 @@ public class RetryingStreamingChatModel implements StreamingChatModel {
                     || current instanceof IOException) {
                 return true;
             }
+            String currentMsg = current.getMessage();
+            if (currentMsg != null && matchesTransientProviderMessage(currentMsg)) {
+                return true;
+            }
             current = current.getCause();
         }
+        return matchesTransientProviderMessage(rootMessage(error));
+    }
 
-        String message = rootMessage(error).toLowerCase();
+    private static boolean matchesTransientProviderMessage(String rawMessage) {
+        String message = rawMessage.toLowerCase();
         return message.contains("i/o error")
                 || message.contains("unknownhost")
                 || message.contains("不知道这样的主机")
                 || message.contains("connection reset")
                 || message.contains("connect timed out")
-                || message.contains("read timed out");
+                || message.contains("read timed out")
+                || message.contains("429")
+                || message.contains("too many requests")
+                || message.contains("rate limit")
+                || message.contains("502")
+                || message.contains("bad gateway")
+                || message.contains("503")
+                || message.contains("service unavailable")
+                || message.contains("504")
+                || message.contains("gateway timeout");
     }
 
-    private String rootMessage(Throwable error) {
+    private static String rootMessage(Throwable error) {
         Throwable current = error;
         Throwable root = error;
         while (current != null) {

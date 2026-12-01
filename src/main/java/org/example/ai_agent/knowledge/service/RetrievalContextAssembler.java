@@ -30,9 +30,16 @@ public class RetrievalContextAssembler {
                 .map(this::toSearchMatch)
                 .collect(Collectors.toList());
 
-        String contextText = relevantDocs.stream()
-                .map(doc -> String.format("文档：%s\n内容：%s\n", doc.getDocumentTitle(), doc.getContent()))
-                .collect(Collectors.joining("\n---\n"));
+        StringBuilder contextBuilder = new StringBuilder();
+        for (int i = 0; i < relevantDocs.size(); i++) {
+            if (i > 0) {
+                contextBuilder.append("\n---\n");
+            }
+            KnowledgeSearchResultDto.KnowledgeSearchMatch doc = relevantDocs.get(i);
+            contextBuilder.append(String.format("[%d] 文档：%s\n内容：%s\n",
+                    i + 1, doc.getDocumentTitle(), doc.getContent()));
+        }
+        String contextText = contextBuilder.toString();
 
         long retrievalTime = System.currentTimeMillis() - startTimeMillis;
         return new RagService.RetrievalContext(

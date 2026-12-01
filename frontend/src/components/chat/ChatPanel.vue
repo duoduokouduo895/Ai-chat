@@ -63,6 +63,7 @@
           v-model:message="inputMessage"
           v-model:selected-model="selectedModel"
           v-model:selected-knowledge-base-ids="selectedKnowledgeBaseIds"
+          v-model:agent-mode="agentMode"
           :available-models="availableModels"
           :is-loading="isLoading || isSending"
           :immersive="isEmptyConversation"
@@ -105,11 +106,12 @@ const messageContainer = ref(null);
 const inputMessage = ref('');
 const selectedModel = ref('chat-fast');
 const selectedKnowledgeBaseIds = ref([]);
+const agentMode = ref(false);
 const chatMode = ref('normal');
 let scrollFrame = 0;
 
 const isEmptyConversation = computed(() => !props.isLoadingConversation && !props.loadError && props.messages.length === 0);
-const conversationTitle = computed(() => chatMode.value === 'rag' ? '知识库问答' : '新的对话');
+const conversationTitle = computed(() => agentMode.value ? 'Agent 协作问答' : chatMode.value === 'rag' ? '知识库问答' : '新的对话');
 
 watch(() => props.availableModels, (models) => {
   if (!models.length) return;
@@ -120,7 +122,7 @@ watch(() => props.availableModels, (models) => {
 
 const isSending = ref(false);
 
-const handleSendMessage = async (message, model, knowledgeBaseIds) => {
+const handleSendMessage = async (message, model, knowledgeBaseIds, isAgentMode = false) => {
   if (isSending.value) return;
   isSending.value = true;
   try {
@@ -133,6 +135,7 @@ const handleSendMessage = async (message, model, knowledgeBaseIds) => {
       message,
       model,
       conversationId: props.conversationId,
+      agentMode: Boolean(isAgentMode),
       ...(knowledgeBaseIds?.length > 0 ? {
         knowledgeBaseIds,
         maxRetrievedDocs: 5,

@@ -52,6 +52,27 @@ class AiModelRegistryTest {
         assertNotNull(registry.getEmbeddingModel("embedding-default"));
     }
 
+    @Test
+    void shouldWireValidFallbackAndRejectSelfOrMissingFallback() {
+        ModelCatalogProperties properties = createProperties();
+        ModelConfig backup = createChatModel();
+        backup.setProviderModelName("provider/chat-backup");
+        backup.setBaseUrl("http://localhost:9998/v1");
+        backup.setApiKey("backup-key");
+        properties.getModels().put("chat-backup", backup);
+        properties.getModels().get("chat-fast").setFallbackModelAlias("chat-backup");
+
+        AiModelRegistry registry = new AiModelRegistry(properties, SAME_THREAD_EXECUTOR);
+        registry.init();
+        assertNotNull(registry.getStreamingModel("chat-fast"));
+
+        properties.getModels().get("chat-fast").setFallbackModelAlias("chat-fast");
+        assertThrows(IllegalStateException.class, registry::refresh);
+
+        properties.getModels().get("chat-fast").setFallbackModelAlias("missing-model");
+        assertThrows(IllegalStateException.class, registry::refresh);
+    }
+
     private ModelCatalogProperties createProperties() {
         ModelCatalogProperties properties = new ModelCatalogProperties();
         properties.setApiKey("test-key");

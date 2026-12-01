@@ -9,7 +9,8 @@ import dev.langchain4j.store.embedding.EmbeddingSearchRequest;
 import dev.langchain4j.store.embedding.EmbeddingStore;
 import dev.langchain4j.store.embedding.filter.Filter;
 import dev.langchain4j.store.embedding.filter.comparison.IsEqualTo;
-import dev.langchain4j.store.embedding.filter.logical.Or;
+import dev.langchain4j.store.embedding.filter.comparison.IsIn;
+import dev.langchain4j.store.embedding.filter.logical.And;
 import lombok.extern.slf4j.Slf4j;
 import org.example.ai_agent.common.exception.ExternalDependencyException;
 import org.example.ai_agent.llm.AiModelRegistry;
@@ -174,45 +175,37 @@ public class EmbeddingServiceImpl implements EmbeddingService {
     @Override
     public Mono<List<EmbeddingService.EmbeddingSearchResult>> searchSimilarEmbeddings(
             Embedding queryEmbedding, List<Long> knowledgeBaseIds, Integer maxResults, Double minScore,
-        String modelId, String indexName) {
-        
-        return activeChunks.ids(knowledgeBaseIds).flatMap(ids -> ids.isEmpty() ? Mono.just(List.<EmbeddingService.EmbeddingSearchResult>of())
-                : searchVisible(queryEmbedding, knowledgeBaseIds, maxResults, minScore, modelId, indexName, ids))
-                .flatMap(results -> activeChunks.ids(knowledgeBaseIds)
-                        .map(ids -> results.stream().filter(result -> ids.contains(result.chunkId())).toList()));
+            String modelId, String indexName) {
+        return activeChunks.ids(knowledgeBaseIds).flatMap(ids -> {
+            if (ids.isEmpty()) {
+                return Mono.just(List.of());
+            }
+            return searchVisible(queryEmbedding, knowledgeBaseIds, maxResults, minScore, modelId, indexName, ids)
+                    .flatMap(results -> activeChunks.visibleCandidateIds(knowledgeBaseIds,
+                                    results.stream().map(EmbeddingService.EmbeddingSearchResult::chunkId).toList())
+                            .map(visibleIds -> results.stream()
+                                    .filter(result -> visibleIds.contains(result.chunkId())).toList()));
+        });
     }
 
     private Mono<List<EmbeddingService.EmbeddingSearchResult>> searchVisible(
             Embedding queryEmbedding, List<Long> knowledgeBaseIds, Integer maxResults, Double minScore,
             String modelId, String indexName, List<Long> visibleChunkIds) {
         return Mono.fromCallable(() -> {
-            int knowledgeBaseCount = knowledgeBaseIds == null ? 0 : knowledgeBaseIds.size();
+            int knowledgeBaseCount = knowledgeBaseIds.size();
             try {
                 EmbeddingProfile profile = embeddingStoreRegistry.requireProfile(modelId, indexName);
                 EmbeddingStore<TextSegment> embeddingStore = embeddingStoreRegistry.getStore(profile);
-                var requestBuilder = EmbeddingSearchRequest.builder()
+                var request = EmbeddingSearchRequest.builder()
                     .queryEmbedding(queryEmbedding)
                     .maxResults(maxResults != null ? maxResults : 10)
-                    .minScore(minScore != null ? minScore : 0.7);
-                
-                // 添加知识库过滤条件
-                if (knowledgeBaseIds != null && !knowledgeBaseIds.isEmpty()) {
-                    List<Filter> filters = knowledgeBaseIds.stream()
-                        .map(id -> (Filter) new IsEqualTo("knowledge_base_id", id.toString()))
-                        .toList();
-                    
-                    Filter combinedFilter = filters.stream()
-                        .reduce((left, right) -> new Or(left, right))
-                        .orElse(null);
-                    
-                    if (combinedFilter != null) {
-                        requestBuilder.filter(new dev.langchain4j.store.embedding.filter.logical.And(combinedFilter,
-                                new dev.langchain4j.store.embedding.filter.comparison.IsIn("chunk_id",
-                                        visibleChunkIds.stream().map(String::valueOf).toList())));
-                    }
-                }
-                
-                dev.langchain4j.store.embedding.EmbeddingSearchResult<TextSegment> searchResult = embeddingStore.search(requestBuilder.build());
+                    .minScore(minScore != null ? minScore : 0.7)
+                    .filter(new And(
+                            new IsIn("knowledge_base_id", knowledgeBaseIds.stream().map(String::valueOf).toList()),
+                            new IsIn("chunk_id", visibleChunkIds.stream().map(String::valueOf).toList())))
+                    .build();
+
+                var searchResult = embeddingStore.search(request);
                 
                 List<EmbeddingService.EmbeddingSearchResult> results = searchResult.matches().stream()
                     .map(this::convertToServiceResult)
@@ -242,7 +235,7 @@ public class EmbeddingServiceImpl implements EmbeddingService {
         return Mono.fromCallable(() -> {
             boolean success = true;
             for (EmbeddingProfile profile : embeddingStoreRegistry.getCleanupProfiles()) {
-                success &= removeAll(profile, new dev.langchain4j.store.embedding.filter.comparison.IsIn(
+                success &= removeAll(profile, new IsIn(
                         "chunk_id", chunkIds.stream().map(String::valueOf).toList()), "版本块", chunkIds.getFirst());
             }
             return success;

@@ -1,7 +1,7 @@
 package org.example.ai_agent.search.service;
 
-import com.alibaba.fastjson.JSONArray;
-import com.alibaba.fastjson.JSONObject;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
 import org.example.ai_agent.search.entity.ConversationDocument;
 import org.example.ai_agent.chat.entity.Conversation;
@@ -20,13 +20,18 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
 
 @Service
 @Slf4j
 public class SearchServiceImpl implements SearchService {
+
+    private static final ObjectMapper QUERY_MAPPER = new ObjectMapper();
 
     private final ConversationRepository conversationRepository;
     private final MessageRepository messageRepository;
@@ -127,56 +132,50 @@ public class SearchServiceImpl implements SearchService {
         log.info("执行统一搜索: queryLength={}, startDate={}, endDate={}, modelCount={}, page={}, size={}",
                 queryLength, startDate, endDate, models == null ? 0 : models.size(), page, size);
 
-        // 使用 FastJSON 构建原生JSON查询
-        JSONObject boolQuery = new JSONObject();
-        JSONObject boolClause = new JSONObject();
-        boolQuery.put("bool", boolClause);
+        Map<String, Object> boolClause = new LinkedHashMap<>();
 
         // 1. Must Clause for text search
         if (query != null && !query.isBlank()) {
-            JSONObject multiMatch = new JSONObject();
+            Map<String, Object> multiMatch = new LinkedHashMap<>();
             multiMatch.put("query", query);
-            multiMatch.put("fields", new String[]{"title", "content"});
+            multiMatch.put("fields", List.of("title", "content"));
             multiMatch.put("type", "best_fields");
 
-            JSONArray mustClauses = new JSONArray();
-            mustClauses.add(new JSONObject().fluentPut("multi_match", multiMatch));
-            boolClause.put("must", mustClauses);
+            boolClause.put("must", List.of(Map.of("multi_match", multiMatch)));
         }
 
         // 2. Filter Clause for exact matches
-        JSONArray filterClauses = new JSONArray();
+        List<Map<String, Object>> filterClauses = new ArrayList<>();
 
         // User ID Filter (Always active)
-        JSONObject userTerm = new JSONObject();
-        userTerm.put("term", new JSONObject().fluentPut("userId", userId));
-        filterClauses.add(userTerm);
+        filterClauses.add(Map.of("term", Map.of("userId", userId)));
 
         // Date Range Filter
         if (startDate != null || endDate != null) {
-            JSONObject dateRangeQuery = new JSONObject();
-            JSONObject dateRange = new JSONObject();
+            Map<String, Object> dateRange = new LinkedHashMap<>();
             if (startDate != null) {
                 dateRange.put("gte", startDate.toString());
             }
             if (endDate != null) {
                 dateRange.put("lte", endDate.toString());
             }
-            dateRangeQuery.put("range", new JSONObject().fluentPut("createdAt", dateRange));
-            filterClauses.add(dateRangeQuery);
+            filterClauses.add(Map.of("range", Map.of("createdAt", dateRange)));
         }
 
         // Models Filter
         if (models != null && !models.isEmpty()) {
-            JSONObject modelsTerm = new JSONObject();
             // 使用 .keyword 确保对数组进行精确匹配
-            modelsTerm.put("terms", new JSONObject().fluentPut("models.keyword", models));
-            filterClauses.add(modelsTerm);
+            filterClauses.add(Map.of("terms", Map.of("models.keyword", models)));
         }
 
         boolClause.put("filter", filterClauses);
 
-        String jsonQueryString = boolQuery.toJSONString();
+        String jsonQueryString;
+        try {
+            jsonQueryString = QUERY_MAPPER.writeValueAsString(Map.of("bool", boolClause));
+        } catch (JsonProcessingException error) {
+            return Flux.error(new IllegalStateException("序列化 Elasticsearch 查询失败", error));
+        }
         log.debug("Elasticsearch 查询已构建: queryLength={}, filterCount={}", queryLength, filterClauses.size());
 
         StringQuery stringQuery = new StringQuery(jsonQueryString);

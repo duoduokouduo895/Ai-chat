@@ -8,6 +8,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import statistics
 import subprocess
 import urllib.error
@@ -101,10 +102,100 @@ def marker_hits(matches: list[dict[str, Any]], required: list[str]) -> list[str]
     return [marker for marker in required if marker in contents]
 
 
+CITATION_PATTERN = re.compile(r"\[([1-9]\d?)\](?!\()")
+
+
 def is_refusal(answer: str) -> bool:
     text = answer.lower()
-    phrases = ("无法确认", "信息不足", "没有相关", "未检索到", "无法回答", "资料不足", "不能确定")
+    phrases = (
+        "无法确认", "信息不足", "没有相关", "未检索到", "无法回答", "资料不足", "不能确定",
+        "没有找到", "未找到", "没有提及", "未提及", "没有涉及", "未涉及",
+    )
     return any(phrase in text for phrase in phrases)
+
+
+def extract_citations(answer: str) -> list[int]:
+    if not answer:
+        return []
+    return [int(match.group(1)) for match in CITATION_PATTERN.finditer(answer)]
+
+
+def citation_metrics(answer: str, source_count: int) -> dict[str, Any]:
+    citations = extract_citations(answer)
+    if not citations:
+        return {"citationCount": 0, "hasCitation": False, "validCitationRate": 0.0 if source_count > 0 else 1.0}
+    if source_count <= 0:
+        return {"citationCount": len(citations), "hasCitation": True, "validCitationRate": 0.0}
+    valid = sum(1 for index in citations if 1 <= index <= source_count)
+    return {
+        "citationCount": len(citations),
+        "hasCitation": True,
+        "validCitationRate": round(valid / len(citations), 4),
+    }
+
+
+def parse_judge_scores(raw: str) -> dict[str, Any] | None:
+    if not raw or not raw.strip():
+        return None
+    text = raw.strip()
+    start = text.find("{")
+    end = text.rfind("}")
+    if start < 0 or end <= start:
+        return None
+    try:
+        payload = json.loads(text[start:end + 1])
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(payload, dict):
+        return None
+    faithfulness = payload.get("faithfulness")
+    relevancy = payload.get("answerRelevancy", payload.get("answer_relevancy"))
+    if not isinstance(faithfulness, (int, float)) or not isinstance(relevancy, (int, float)):
+        return None
+    if not (0.0 <= float(faithfulness) <= 1.0 and 0.0 <= float(relevancy) <= 1.0):
+        return None
+    return {
+        "faithfulness": round(float(faithfulness), 4),
+        "answerRelevancy": round(float(relevancy), 4),
+        "reason": str(payload.get("reason", ""))[:200],
+    }
+
+
+def judge_generation(question: str, answer: str, contexts: list[str], timeout: int = 30) -> dict[str, Any] | None:
+    """Optional LLM-as-a-Judge evaluator for Faithfulness & Answer Relevancy."""
+    if os.getenv("RAG_EVAL_JUDGE_ENABLED", "").strip().lower() != "true":
+        return None
+    judge_url = os.getenv("RAG_EVAL_JUDGE_BASE_URL", "").strip().rstrip("/")
+    judge_key = os.getenv("RAG_EVAL_JUDGE_API_KEY", "").strip()
+    judge_model = os.getenv("RAG_EVAL_JUDGE_MODEL", "").strip()
+    if not judge_url or not judge_model:
+        return None
+    endpoint = judge_url if judge_url.endswith("/chat/completions") else f"{judge_url}/chat/completions"
+    context_text = "\n---\n".join(f"[{idx + 1}] {ctx}" for idx, ctx in enumerate(contexts)) if contexts else "(无参考资料)"
+    prompt = (
+        "你是严格的 RAG 评测裁判，请根据问题、参考资料和模型回答输出 JSON（不要输出 Markdown 代码块或多余说明）：\n"
+        '{"faithfulness": 0.0到1.0, "answerRelevancy": 0.0到1.0, "reason": "不超过50字的简短依据"}\n'
+        "评分标准：\n"
+        "- faithfulness：回答中的事实陈述是否完全有参考资料支撑（无资料时正确拒答得 1.0，编造得 0.0）。\n"
+        "- answerRelevancy：回答是否直接切题回应了用户问题。\n\n"
+        f"问题：{question}\n\n参考资料：\n{context_text}\n\n模型回答：\n{answer}"
+    )
+    body = json.dumps({
+        "model": judge_model,
+        "temperature": 0,
+        "messages": [{"role": "user", "content": prompt}],
+    }, ensure_ascii=False).encode("utf-8")
+    headers = {"Content-Type": "application/json; charset=utf-8", "Accept": "application/json"}
+    if judge_key:
+        headers["Authorization"] = f"Bearer {judge_key}"
+    request = urllib.request.Request(endpoint, data=body, headers=headers, method="POST")
+    try:
+        with no_proxy_opener().open(request, timeout=timeout) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+            content = payload["choices"][0]["message"]["content"]
+            return parse_judge_scores(content)
+    except Exception:
+        return None
 
 
 def keyword_coverage(answer: str, keywords: list[str]) -> float:

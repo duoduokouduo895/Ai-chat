@@ -9,10 +9,10 @@ import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
-import java.util.Date;
 
 @Service
 public class AdminAuthServiceImpl implements AdminAuthService {
@@ -41,13 +41,16 @@ public class AdminAuthServiceImpl implements AdminAuthService {
                         return Mono.error(new SecurityException("管理员账号已禁用"));
                     }
 
-                    if (!passwordEncoder.matches(password, admin.getPassword())) {
-                        return Mono.error(new SecurityException("管理员账号或密码无效"));
-                    }
-
-                    return issueAdminToken(admin)
-                            .flatMap(token -> adminUserRepository.updateLastLoginAt(admin.getAdminId(), LocalDateTime.now())
-                                    .thenReturn(token));
+                    return Mono.fromCallable(() -> passwordEncoder.matches(password, admin.getPassword()))
+                            .subscribeOn(Schedulers.boundedElastic())
+                            .flatMap(matched -> {
+                                if (!Boolean.TRUE.equals(matched)) {
+                                    return Mono.error(new SecurityException("管理员账号或密码无效"));
+                                }
+                                return issueAdminToken(admin)
+                                        .flatMap(token -> adminUserRepository.updateLastLoginAt(admin.getAdminId(), LocalDateTime.now())
+                                                .thenReturn(token));
+                            });
                 });
     }
 
@@ -80,24 +83,14 @@ public class AdminAuthServiceImpl implements AdminAuthService {
     }
 
     private Mono<String> issueAdminToken(AdminUser admin) {
-        String token = jwtUtil.generateAdminToken(admin.getUsername(), admin.getAdminId());
-        String jti = jwtUtil.getIdFromToken(token);
-        Date expiration = jwtUtil.getExpirationDateFromToken(token);
-
-        if (jti == null || expiration == null) {
-            return Mono.error(new IllegalStateException("无法生成有效的管理员Token"));
-        }
-
-        Duration ttl = Duration.ofMillis(expiration.getTime() - System.currentTimeMillis());
-        if (ttl.isNegative() || ttl.isZero()) {
-            return Mono.error(new IllegalStateException("管理员Token过期时间无效"));
-        }
-
+        JwtUtil.IssuedToken token = jwtUtil.generateAdminToken(admin.getUsername(), admin.getAdminId());
+        String subject = "admin:" + admin.getUsername();
+        Duration ttl = token.accessTtl();
         Duration refreshTtl = jwtUtil.refreshSessionTtl(token);
         return redisTemplate.opsForValue()
-                .set(TokenRedisKeys.jti(jti), "admin:" + admin.getUsername(), ttl)
+                .set(TokenRedisKeys.jti(token.jti()), subject, ttl)
                 .then(redisTemplate.opsForValue()
-                        .set(TokenRedisKeys.refreshJti(jti), "admin:" + admin.getUsername(), refreshTtl))
-                .thenReturn(token);
+                        .set(TokenRedisKeys.refreshJti(token.jti()), subject, refreshTtl))
+                .thenReturn(token.value());
     }
 }

@@ -4,6 +4,16 @@
       <span>{{ message.sender === 'user' ? '[YOU]' : '[AI]' }}</span>
     </div>
     <div class="message-body">
+      <details v-if="message.toolSteps?.length" class="tool-trace" :open="message.completed === false">
+        <summary>Agent 工具调用 · {{ message.toolSteps.length }} 步</summary>
+        <ul>
+          <li v-for="step in message.toolSteps" :key="step.stepId" :class="`step-${(step.status || '').toLowerCase()}`">
+            <span class="tool-name">{{ step.toolName }}</span>
+            <span class="tool-summary">{{ step.summary }}</span>
+            <span v-if="step.durationMs > 0" class="tool-duration">{{ step.durationMs }}ms</span>
+          </li>
+        </ul>
+      </details>
       <Transition name="reply-reveal">
         <div v-if="!message.text && message.completed === false" class="message-status" role="status" aria-live="polite">
           <span class="status-dot"></span>
@@ -16,21 +26,37 @@
           :text="message.text"
           :plain="message.sender === 'user'"
           :completed="message.completed !== false"
+          :max-citations="message.retrieval?.sources?.length || 0"
+          @select-citation="handleSelectCitation"
         />
       </Transition>
-      <ChatSources v-if="message.retrieval" :retrieval="message.retrieval" />
+      <ChatSources
+        v-if="message.retrieval"
+        :retrieval="message.retrieval"
+        :highlighted-index="highlightedCitation"
+      />
       <time>{{ message.timestamp }}</time>
     </div>
   </article>
 </template>
 
 <script setup>
+import { ref } from 'vue';
 import MessageContent from './MessageContent.vue';
 import ChatSources from './ChatSources.vue';
 
 defineProps({
   message: { type: Object, required: true }
 });
+
+const highlightedCitation = ref(null);
+
+function handleSelectCitation(index) {
+  highlightedCitation.value = null;
+  requestAnimationFrame(() => {
+    highlightedCitation.value = index;
+  });
+}
 </script>
 
 <style scoped>
@@ -100,6 +126,55 @@ time {
   font-size: var(--font-size-xs);
   margin-top: 6px;
   text-align: right;
+}
+
+.tool-trace {
+  border-bottom: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: var(--font-size-xs);
+  margin-bottom: 10px;
+  padding-bottom: 8px;
+}
+
+.tool-trace summary {
+  color: var(--text-primary);
+  cursor: pointer;
+  padding: 2px 0;
+}
+
+.tool-trace ul {
+  display: grid;
+  gap: 6px;
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+}
+
+.tool-trace li {
+  align-items: baseline;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.tool-name {
+  background: var(--surface-2);
+  border: 1px solid var(--border-subtle);
+  border-radius: 3px;
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  padding: 1px 6px;
+}
+
+.tool-duration {
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  margin-left: auto;
+}
+
+.step-blocked .tool-summary,
+.step-failed .tool-summary {
+  color: var(--danger-color);
 }
 
 .message-status {

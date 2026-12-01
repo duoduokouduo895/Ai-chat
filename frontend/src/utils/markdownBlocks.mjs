@@ -4,7 +4,7 @@ import hljs from './highlight.js';
 
 const HTML_ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 
-export function escapeHtml(text) {
+function escapeHtml(text) {
   return text.replace(/[&<>"']/g, (char) => HTML_ESCAPES[char]);
 }
 
@@ -58,25 +58,93 @@ function wrapCodeBlocks(html) {
     .replace(/<\/code><\/pre>/g, '</code></pre></div>');
 }
 
-export { markdown, wrapCodeBlocks };
+const SKIP_CITATION_TAGS = new Set(['pre', 'code', 'a', 'button']);
 
 /**
- * 把 Markdown 拆成顶层块分别渲染，流式输出时前面已完成的块 HTML 字符串不变，
- * 视图只需要替换最后一个仍在增长的块。返回的 HTML 仍需在调用方消毒。
+ * 将正文中落在有效来源范围内的 [1]、[2] 转为可点击角标按钮，跳过代码与链接标签内部。
  */
-export function renderMarkdownBlocks(text) {
-  if (!text) return [];
-
-  const tokens = markdown.lexer(escapeHtml(text));
-  // 分开调用 lexer/parser 时 marked 不会自动执行 walkTokens，高亮扩展依赖它
-  markdown.walkTokens(tokens, markdown.defaults.walkTokens);
-  const blocks = [];
-  for (const token of tokens) {
-    if (token.type === 'space' || token.type === 'def') continue;
-    const single = [token];
-    single.links = tokens.links;
-    const html = markdown.parser(single);
-    if (html.trim()) blocks.push(wrapCodeBlocks(html));
+function linkifyCitations(html, maxCitations) {
+  if (!html || maxCitations <= 0) return html;
+  const parts = html.split(/(<[^>]+>)/g);
+  let skipDepth = 0;
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i];
+    if (!part) continue;
+    if (part.startsWith('<')) {
+      const match = /^<(\/)?([a-zA-Z0-9-]+)/.exec(part);
+      if (match) {
+        const tag = match[2].toLowerCase();
+        if (SKIP_CITATION_TAGS.has(tag)) {
+          if (match[1]) {
+            skipDepth = Math.max(0, skipDepth - 1);
+          } else if (!part.endsWith('/>')) {
+            skipDepth += 1;
+          }
+        }
+      }
+      continue;
+    }
+    if (skipDepth === 0) {
+      parts[i] = part.replace(/\[([1-9]\d?)\](?!\()/g, (full, num) => {
+        const index = Number(num);
+        if (index < 1 || index > maxCitations) return full;
+        return `<button type="button" class="citation-badge" data-citation-index="${index}" aria-label="查看引用来源 ${index}">[${index}]</button>`;
+      });
+    }
   }
-  return blocks;
+  return parts.join('');
+}
+
+function computeLinksSignature(links) {
+  if (!links) return '';
+  const keys = Object.keys(links).sort();
+  let signature = '';
+  for (const key of keys) {
+    const link = links[key];
+    signature += `${key}:${link?.href || ''}:${link?.title || ''};`;
+  }
+  return signature;
+}
+
+const MAX_BLOCK_CACHE = 400;
+
+/** 按顶层块渲染 Markdown，只缓存稳定且经过消毒的块。 */
+export function createMarkdownBlockRenderer(sanitizeBlock) {
+  const blockCache = new Map();
+
+  return function renderBlocks(text, { completed = true, maxCitations = 0 } = {}) {
+    if (!text) return [];
+
+    const tokens = markdown.lexer(escapeHtml(text));
+    const contentTokens = tokens.filter((token) => token.type !== 'space' && token.type !== 'def');
+    if (contentTokens.length === 0) return [];
+
+    const linksSig = computeLinksSignature(tokens.links);
+    const blocks = [];
+    for (let index = 0; index < contentTokens.length; index++) {
+      const token = contentTokens[index];
+      const shouldCache = completed || index < contentTokens.length - 1;
+      const cacheKey = `${token.raw}::${linksSig}::c${maxCitations}`;
+      let html = shouldCache ? blockCache.get(cacheKey) : undefined;
+
+      if (html === undefined) {
+        const blockTokens = [token];
+        blockTokens.links = tokens.links;
+        // 分开调用 lexer 和 parser 时需要显式运行高亮扩展。
+        markdown.walkTokens(blockTokens, markdown.defaults.walkTokens);
+        const rendered = wrapCodeBlocks(markdown.parser(blockTokens));
+        html = sanitizeBlock(linkifyCitations(rendered, maxCitations));
+
+        if (shouldCache && blockCache.size >= MAX_BLOCK_CACHE) {
+          blockCache.delete(blockCache.keys().next().value);
+        }
+      } else {
+        blockCache.delete(cacheKey);
+      }
+
+      if (shouldCache) blockCache.set(cacheKey, html);
+      if (html.trim()) blocks.push(html);
+    }
+    return blocks;
+  };
 }

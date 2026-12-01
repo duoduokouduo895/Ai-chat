@@ -64,8 +64,16 @@ public class ConversationContextLoader implements org.example.ai_agent.chat.doma
             var evidence = new ArrayList<>(context.relevantDocuments());
             while (evidence.size() > 1) {
                 evidence.removeLast();
-                String text = evidence.stream().map(match -> "文档：" + match.getDocumentTitle()
-                        + "\n内容：" + match.getContent()).collect(java.util.stream.Collectors.joining("\n---\n"));
+                StringBuilder textBuilder = new StringBuilder();
+                for (int i = 0; i < evidence.size(); i++) {
+                    if (i > 0) {
+                        textBuilder.append("\n---\n");
+                    }
+                    var match = evidence.get(i);
+                    textBuilder.append("[").append(i + 1).append("] 文档：").append(match.getDocumentTitle())
+                            .append("\n内容：").append(match.getContent());
+                }
+                String text = textBuilder.toString();
                 context = new org.example.ai_agent.knowledge.service.RagService.RetrievalContext(context.question(),
                         List.copyOf(evidence), text, evidence.size(), context.retrievalTime(),
                         context.status(), context.channels());
@@ -73,7 +81,8 @@ public class ConversationContextLoader implements org.example.ai_agent.chat.doma
                 candidates.add(AssistantInputBuilder.buildKnowledgeAugmentedPrompt(request, context));
             }
         }
-        request.setHistoryRecallAvailable(!request.isRagMode() && memory.properties().isEnabled()
+        boolean toolsEnabled = !request.isRagMode() || request.isAgentMode();
+        request.setHistoryRecallAvailable(toolsEnabled && memory.properties().isEnabled()
                 && history.memory().hasArchive());
         var command = new InputRequest(request.getConversationId(), request.getEffectiveModelId(), candidates,
                 org.example.ai_agent.chat.assistant.GeneralAssistant.SYSTEM_PROMPT, assistantTools(request));
@@ -89,7 +98,7 @@ public class ConversationContextLoader implements org.example.ai_agent.chat.doma
 
     /** Descriptions of exactly the tools GeneralAssistantFactory will expose for this request. */
     static List<String> assistantTools(ChatRequest request) {
-        if (request.isRagMode()) return List.of();
+        if (request.isRagMode() && !request.isAgentMode()) return List.of();
         List<String> tools = new ArrayList<>(dev.langchain4j.agent.tool.ToolSpecifications.toolSpecificationsFrom(
                         org.example.ai_agent.chat.assistant.KnowledgeAssistantTools.class)
                 .stream().map(ToolSpecification::toJson).toList());
@@ -108,17 +117,23 @@ public class ConversationContextLoader implements org.example.ai_agent.chat.doma
                 .toFuture();
     }
 
+    private static final int COMPLETED_CONTEXT_LIMIT = 100;
+
     /** Reads memory before the originals, so every turn after the watermark is guaranteed to be present. */
     public Mono<ConversationHistory> load(Long conversationId) {
-        return memory.load(conversationId).flatMap(state -> loadTurns(conversationId)
+        return memory.load(conversationId).flatMap(state -> loadTurns(conversationId, state)
                 .map(turns -> new ConversationHistory(state, turns.stream()
                         .filter(turn -> !state.hasArchive() || turn.sequenceId() == null
                                 || turn.sequenceId() > state.coveredThroughSeq())
                         .toList())));
     }
 
-    private Mono<List<CompletedContextTurn>> loadTurns(Long conversationId) {
-        return Mono.zip(messages.findCompletedContext(conversationId).collectList(),
+    private Mono<List<CompletedContextTurn>> loadTurns(Long conversationId,
+                                                       org.example.ai_agent.chat.memory.ConversationMemory state) {
+        var completedTurns = state.hasArchive()
+                ? messages.findCompletedContextAfter(conversationId, state.coveredThroughSeq(), COMPLETED_CONTEXT_LIMIT)
+                : messages.findCompletedContext(conversationId);
+        return Mono.zip(completedTurns.collectList(),
                         messages.findLegacyContext(conversationId).collectList())
                 .map(rows -> {
                     List<CompletedContextTurn> turns = new ArrayList<>(rows.getT1());

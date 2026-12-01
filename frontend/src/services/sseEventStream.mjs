@@ -14,7 +14,6 @@ const parseJsonPayload = (data, fallback = {}) => {
     return fallback;
   }
 };
-
 const dispatchEvent = async (eventName, data, handlers) => {
   if (eventName === 'complete') {
     const payload = data === DONE_MARKER
@@ -57,6 +56,8 @@ const dispatchEvent = async (eventName, data, handlers) => {
 
   if (eventName === 'retrieval') {
     handlers.onRetrieval?.(parseJsonPayload(data, null));
+  } else if (eventName === 'tool') {
+    handlers.onTool?.(parseJsonPayload(data, null));
   } else if (eventName === 'message') {
     handlers.onMessage?.(data);
   }
@@ -159,8 +160,4 @@ export const readSseEventStream = async (response, handlers = {}) => {
     try { await reader.cancel?.(); } catch { /* Preserve the original transport error. */ }
     reader.releaseLock?.();
   }
-};
-
-export default {
-  readSseEventStream
 };

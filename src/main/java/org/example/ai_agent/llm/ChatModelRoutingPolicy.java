@@ -19,13 +19,13 @@ public class ChatModelRoutingPolicy {
     private final String ragModelAlias;
 
     public ChatModelRoutingPolicy(
-            @Value("${knowledge-base.rag.chat-model:chat-reasoning}") String ragModelAlias) {
+            @Value("${knowledge-base.rag.chat-model:chat-fast}") String ragModelAlias) {
         Assert.hasText(ragModelAlias, "knowledge-base.rag.chat-model must not be blank");
         this.ragModelAlias = ragModelAlias.trim();
     }
 
     public String resolve(ChatRequest request) {
         Assert.notNull(request, "chat request must not be null");
-        return request.isRagMode() ? ragModelAlias : request.getEffectiveModelId();
+        return (request.isRagMode() && !request.isAgentMode()) ? ragModelAlias : request.getEffectiveModelId();
     }
 }

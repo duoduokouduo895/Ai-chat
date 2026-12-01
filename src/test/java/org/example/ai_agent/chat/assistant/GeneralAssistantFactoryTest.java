@@ -64,6 +64,18 @@ class GeneralAssistantFactoryTest {
     }
 
     @Test
+    void agentModeExposesSearchKnowledgeToolEvenWhenKnowledgeBasesSelected() {
+        org.example.ai_agent.chat.dto.ChatRequest request = baseRequest();
+        request.setKnowledgeBaseIds(java.util.List.of(7L));
+        request.setAgentMode(true);
+
+        factory.createAssistant(request).chat("conversation", "对比文档差异").collectList().block();
+
+        assertTrue(capturedRequest.get().toolSpecifications().stream()
+                .anyMatch(spec -> spec.name().equals("searchKnowledgeBase")));
+    }
+
+    @Test
     void normalAssistantStillExposesKnowledgeTools() {
         factory.createAssistant(baseRequest()).chat("conversation", "列出我的知识库").collectList().block();
 
@@ -156,7 +168,7 @@ class GeneralAssistantFactoryTest {
         request.setConversationId(8L);
         var recent = new CompletedContextTurn("recent", "最近的问题", "最近的回答", LocalDateTime.now(), 30L);
         var repository = mock(MessageRepository.class);
-        when(repository.findCompletedContext(8L)).thenReturn(Flux.just(recent));
+        when(repository.findCompletedContextAfter(8L, 20L, 100)).thenReturn(Flux.just(recent));
         when(repository.findLegacyContext(8L)).thenReturn(Flux.empty());
         var store = mock(org.example.ai_agent.chat.memory.ConversationMemoryStore.class);
         when(store.load(8L)).thenReturn(reactor.core.publisher.Mono.just(new org.example.ai_agent.chat.memory.ConversationMemory(

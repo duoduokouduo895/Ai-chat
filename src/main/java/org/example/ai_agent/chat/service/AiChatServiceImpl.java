@@ -11,6 +11,7 @@ import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import reactor.core.publisher.Sinks;
 import reactor.core.scheduler.Schedulers;
 
 import java.time.Duration;
@@ -108,7 +109,8 @@ public class AiChatServiceImpl implements AiChatService {
     private Flux<ServerSentEvent<String>> handleAssistantChat(ChatRequest request, ChatTurnLifecycle.Claim claim) {
         Flux<ServerSentEvent<String>> metadataFlux = Flux.just(eventFactory.metadata(request));
         Flux<ServerSentEvent<String>> statusFlux = Flux.just(eventFactory.status(
-                request.isRagMode() ? "正在检索知识库" : "正在连接模型"));
+                request.isAgentMode() ? "正在分析问题与规划工具"
+                        : request.isRagMode() ? "正在检索知识库" : "正在连接模型"));
 
         Flux<ServerSentEvent<String>> messageFlux = performAssistantChat(request, claim);
         return Flux.concat(metadataFlux, statusFlux, messageFlux);
@@ -157,6 +159,8 @@ public class AiChatServiceImpl implements AiChatService {
                                                                    ChatTurnLifecycle.Claim claim,
                                                                    String assistantInput) {
         return Flux.defer(() -> {
+            Sinks.Many<ServerSentEvent<String>> toolEvents = Sinks.many().unicast().onBackpressureBuffer();
+            chatRequest.setToolEventListener(event -> toolEvents.tryEmitNext(eventFactory.tool(event)));
             GeneralAssistant assistant = generalAssistantFactory.createAssistant(chatRequest);
             String effectiveModelId = chatRequest.getEffectiveModelId();
             String memoryId = chatRequest.getConversationId() + ":" + effectiveModelId;
@@ -166,10 +170,10 @@ public class AiChatServiceImpl implements AiChatService {
             AtomicInteger nonEmptyChunkCount = new AtomicInteger();
             AtomicBoolean firstNonEmptyChunkLogged = new AtomicBoolean(false);
 
-            log.info("Assistant调用模型: conversationId={}, modelId={}, memoryId={}",
-                    chatRequest.getConversationId(), effectiveModelId, memoryId);
+            log.info("Assistant调用模型: conversationId={}, modelId={}, memoryId={}, agentMode={}",
+                    chatRequest.getConversationId(), effectiveModelId, memoryId, chatRequest.isAgentMode());
 
-            return assistant.chat(memoryId, assistantInput)
+            Flux<ServerSentEvent<String>> tokenStream = assistant.chat(memoryId, assistantInput)
                     .doOnSubscribe(subscription -> log.info(
                             "Assistant流开始: conversationId={}, modelId={}",
                             chatRequest.getConversationId(), effectiveModelId))
@@ -185,6 +189,12 @@ public class AiChatServiceImpl implements AiChatService {
                     })
                     .doOnNext(responseBuilder::append)
                     .map(eventFactory::message)
+                    .doFinally(signal -> {
+                        chatRequest.setToolEventListener(null);
+                        toolEvents.tryEmitComplete();
+                    });
+
+            return Flux.merge(toolEvents.asFlux(), tokenStream)
                     .concatWith(Mono.defer(() -> {
                         if (!responseBuilder.toString().isBlank()) {
                             return chatTurnLifecycle.completeWithAiMessage(

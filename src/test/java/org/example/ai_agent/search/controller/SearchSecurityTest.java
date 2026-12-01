@@ -11,7 +11,9 @@ import org.example.ai_agent.search.service.SearchService;
 import org.example.ai_agent.auth.service.TicketService;
 import org.example.ai_agent.admin.service.AdminSearchQuery;
 import org.example.ai_agent.auth.service.ActorIdentityLookup;
+import org.example.ai_agent.auth.security.JwtConfig;
 import org.example.ai_agent.auth.security.JwtUtil;
+import org.example.ai_agent.auth.security.TokenRedisKeys;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -38,9 +40,12 @@ import static org.mockito.Mockito.when;
 import org.example.ai_agent.admin.controller.AdminSearchController;
 
 @WebFluxTest(controllers = {SearchController.class, AdminSearchController.class, SearchSecurityTest.TestOnlyController.class})
-@Import({SecurityConfig.class, RequestActorResolver.class})
+@Import({SecurityConfig.class, RequestActorResolver.class, JwtConfig.class, JwtUtil.class})
 @TestPropertySource(properties = {
-        "app.security.cors.allowed-origins=http://localhost:3000"
+        "app.security.cors.allowed-origins=http://localhost:3000",
+        "jwt.secret=c2VhcmNoLXRlc3Qtb25seS1qd3Qtc2lnbmluZy1rZXktbGVuZ3RoLTMy",
+        "jwt.expiration=3600000",
+        "jwt.refresh-window=300000"
 })
 @Tag("high-risk")
 class SearchSecurityTest {
@@ -58,7 +63,7 @@ class SearchSecurityTest {
     private UserRepository userRepository;
     @MockitoBean
     private SearchHistoryRepository searchHistoryRepository;
-    @MockitoBean
+    @Autowired
     private JwtUtil jwtUtil;
     @MockitoBean
     private AdminUserRepository adminUserRepository;
@@ -99,7 +104,7 @@ class SearchSecurityTest {
                 LocalDateTime.of(2026, 3, 28, 15, 31)
         );
 
-        mockUserJwt("user-token", "alice", 42L);
+        String token = issueUserJwt("alice", 42L);
         when(searchService.searchConversations(42L, "合同", null, null, null, 0, 10))
                 .thenReturn(Flux.just(document));
 
@@ -107,7 +112,7 @@ class SearchSecurityTest {
                 .uri(uriBuilder -> uriBuilder.path("/api/search")
                         .queryParam("query", "合同")
                         .build())
-                .header(HttpHeaders.AUTHORIZATION, "Bearer user-token")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
                 .exchange()
                 .expectStatus().isOk()
                 .expectBody()
@@ -119,7 +124,7 @@ class SearchSecurityTest {
 
     @Test
     void suggestionsEndpoint_shouldUseAuthenticatedUserScope() {
-        mockUserJwt("user-token", "alice", 42L);
+        String token = issueUserJwt("alice", 42L);
         when(searchService.getSearchSuggestions(42L, "合同", 5))
                 .thenReturn(Mono.just(List.of("合同", "合同模板")));
 
@@ -127,7 +132,7 @@ class SearchSecurityTest {
                 .uri(uriBuilder -> uriBuilder.path("/api/search/suggestions")
                         .queryParam("prefix", "合同")
                         .build())
-                .header(HttpHeaders.AUTHORIZATION, "Bearer user-token")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
                 .exchange()
                 .expectStatus().isOk()
                 .expectBody()
@@ -139,14 +144,14 @@ class SearchSecurityTest {
 
     @Test
     void searchEndpoint_shouldRejectOversizedPageBeforeCallingElasticsearch() {
-        mockUserJwt("user-token", "alice", 42L);
+        String token = issueUserJwt("alice", 42L);
 
         webTestClient.get()
                 .uri(uriBuilder -> uriBuilder.path("/api/search")
                         .queryParam("query", "合同")
                         .queryParam("size", "101")
                         .build())
-                .header(HttpHeaders.AUTHORIZATION, "Bearer user-token")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
                 .exchange()
                 .expectStatus().isBadRequest()
                 .expectBody()
@@ -157,7 +162,7 @@ class SearchSecurityTest {
 
     @Test
     void searchEndpoint_shouldRejectReversedDateRange() {
-        mockUserJwt("user-token", "alice", 42L);
+        String token = issueUserJwt("alice", 42L);
 
         webTestClient.get()
                 .uri(uriBuilder -> uriBuilder.path("/api/search")
@@ -165,7 +170,7 @@ class SearchSecurityTest {
                         .queryParam("startDate", "2026-07-15T00:00:00")
                         .queryParam("endDate", "2026-07-14T00:00:00")
                         .build())
-                .header(HttpHeaders.AUTHORIZATION, "Bearer user-token")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
                 .exchange()
                 .expectStatus().isBadRequest()
                 .expectBody()
@@ -176,11 +181,11 @@ class SearchSecurityTest {
 
     @Test
     void searchHistoryEndpoint_shouldRejectQueryLargerThanDatabaseColumn() {
-        mockUserJwt("user-token", "alice", 42L);
+        String token = issueUserJwt("alice", 42L);
 
         webTestClient.post()
                 .uri("/api/search/history")
-                .header(HttpHeaders.AUTHORIZATION, "Bearer user-token")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
                 .bodyValue(java.util.Map.of("query", "x".repeat(256), "type", "basic"))
                 .exchange()
                 .expectStatus().isBadRequest()
@@ -192,23 +197,23 @@ class SearchSecurityTest {
 
     @Test
     void adminRebuildEndpoint_shouldRejectRegularUserRequests() {
-        mockUserJwt("user-token", "alice", 42L);
+        String token = issueUserJwt("alice", 42L);
 
         webTestClient.post()
                 .uri("/api/admin/search/rebuild-indexes")
-                .header(HttpHeaders.AUTHORIZATION, "Bearer user-token")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
                 .exchange()
                 .expectStatus().isForbidden();
     }
 
     @Test
     void adminRebuildEndpoint_shouldAllowAdminRequests() {
-        mockAdminJwt("admin-token", "root", 7L);
+        String token = issueAdminJwt("root", 7L, "ACTIVE");
         when(searchService.rebuildAllIndexes()).thenReturn(Mono.empty());
 
         webTestClient.post()
                 .uri("/api/admin/search/rebuild-indexes")
-                .header(HttpHeaders.AUTHORIZATION, "Bearer admin-token")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
                 .exchange()
                 .expectStatus().isOk()
                 .expectBody()
@@ -217,38 +222,31 @@ class SearchSecurityTest {
 
     @Test
     void adminRebuildEndpoint_shouldRejectDisabledAdminRequests() {
-        when(jwtUtil.parseAuthenticationClaims("disabled-admin-token")).thenReturn(
-                new JwtUtil.AuthenticationClaims("blocked", "admin-jti-8", "ADMIN", null, 8L, false));
-        when(redisTemplate.hasKey("token:jti:admin-jti-8")).thenReturn(Mono.just(true));
-        AdminUser disabled = new AdminUser();
-        disabled.setAdminId(8L);
-        disabled.setUsername("blocked");
-        disabled.setStatus("DISABLED");
-        when(adminUserRepository.findByUsername("blocked")).thenReturn(Mono.just(disabled));
+        String token = issueAdminJwt("blocked", 8L, "DISABLED");
 
         webTestClient.post()
                 .uri("/api/admin/search/rebuild-indexes")
-                .header(HttpHeaders.AUTHORIZATION, "Bearer disabled-admin-token")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
                 .exchange()
                 .expectStatus().isUnauthorized();
     }
 
-    private void mockUserJwt(String token, String username, Long userId) {
-        when(jwtUtil.parseAuthenticationClaims(token)).thenReturn(
-                new JwtUtil.AuthenticationClaims(username, "jti-" + userId, "USER", userId, null, false));
-        when(redisTemplate.hasKey("token:jti:jti-" + userId)).thenReturn(Mono.just(true));
-        when(redisTemplate.hasKey("token:user-revoked:" + userId)).thenReturn(Mono.just(false));
+    private String issueUserJwt(String username, Long userId) {
+        var token = jwtUtil.generateToken(username, userId, false);
+        when(redisTemplate.hasKey(TokenRedisKeys.jti(token.jti()))).thenReturn(Mono.just(true));
+        when(redisTemplate.hasKey(TokenRedisKeys.userRevoked(userId))).thenReturn(Mono.just(false));
+        return token.value();
     }
 
-    private void mockAdminJwt(String token, String username, Long adminId) {
-        when(jwtUtil.parseAuthenticationClaims(token)).thenReturn(
-                new JwtUtil.AuthenticationClaims(username, "admin-jti-" + adminId, "ADMIN", null, adminId, false));
-        when(redisTemplate.hasKey("token:jti:admin-jti-" + adminId)).thenReturn(Mono.just(true));
+    private String issueAdminJwt(String username, Long adminId, String status) {
+        var token = jwtUtil.generateAdminToken(username, adminId);
+        when(redisTemplate.hasKey(TokenRedisKeys.jti(token.jti()))).thenReturn(Mono.just(true));
         AdminUser admin = new AdminUser();
         admin.setAdminId(adminId);
         admin.setUsername(username);
-        admin.setStatus("ACTIVE");
+        admin.setStatus(status);
         when(adminUserRepository.findByUsername(username)).thenReturn(Mono.just(admin));
+        return token.value();
     }
 
     @RestController

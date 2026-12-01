@@ -82,6 +82,8 @@ def main():
         lines += [
             f"- SSE 完成率: `{summary['successRate']:.4f}`",
             f"- 正样本关键词覆盖率: `{summary['positiveKeywordCoverage']:.4f}`",
+            f"- 正样本行内引用率 / 有效引用率: `{summary.get('positiveCitationPresenceRate', 0):.4f} / {summary.get('validCitationRate', 0):.4f}`",
+            f"- LLM Judge 忠实度 / 相关性: `{summary['judgeFaithfulness'] if summary.get('judgeFaithfulness') is not None else '未启用'} / {summary['judgeAnswerRelevancy'] if summary.get('judgeAnswerRelevancy') is not None else '未启用'}`",
             f"- 负样本拒答短语命中率（待人工核对）: `{summary['negativeCorrectRefusalRate']:.4f}`",
             f"- 非预期拒答率: `{summary['unexpectedRefusalRate']:.4f}`",
             f"- TTFT P50 / P95: `{summary['ttftP50Ms']}ms / {summary['ttftP95Ms']}ms`",

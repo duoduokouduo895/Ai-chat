@@ -47,6 +47,9 @@ public class HybridRetrievalServiceImpl implements HybridRetrievalService {
     @Value("${knowledge-base.rag.bm25-timeout-ms:1500}")
     private int bm25TimeoutMs;
 
+    @Value("${knowledge-base.rag.bm25-min-score:0.0}")
+    private double bm25MinScore = 0.0D;
+
     public HybridRetrievalServiceImpl(EmbeddingService embeddingService,
                                       EmbeddingStoreRegistry embeddingStoreRegistry,
                                       KnowledgeChunkSearchService knowledgeChunkSearchService,
@@ -180,12 +183,14 @@ public class HybridRetrievalServiceImpl implements HybridRetrievalService {
     private Mono<List<RetrievalCandidate>> bm25Search(String query, List<KnowledgeBase> knowledgeBases,
                                                       Long requesterUserId, boolean isAdmin, int candidateLimit) {
         List<Long> authorizedIds = knowledgeBases.stream().map(KnowledgeBase::getId).toList();
+        double effectiveBm25MinScore = Math.max(0.0D, bm25MinScore);
         return knowledgeChunkSearchService.searchAuthorizedChunks(new KnowledgeChunkSearchService.SearchRequest(
                         query,
                         authorizedIds,
                         requesterUserId,
                         isAdmin,
                         Math.max(1, Math.min(bm25TopK, candidateLimit))))
+                .filter(hit -> effectiveBm25MinScore <= 0.0D || hit.score() >= effectiveBm25MinScore)
                 .map(hit -> {
                     var doc = hit.document();
                     return new RetrievalCandidate(

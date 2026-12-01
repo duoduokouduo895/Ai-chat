@@ -1,7 +1,7 @@
 {
-  "name": "your-project-name",
+  "name": "ai-chat-frontend",
   "version": "1.0.0",
-  "description": "A description of your project",
+  "description": "AI-chat user web application (Vue 3, SSE streaming, Hybrid RAG)",
   "main": "index.js",
   "scripts": {
     "dev": "vite",
@@ -25,6 +25,6 @@
     "vite": "^8.0.14",
     "vite-plugin-compression": "^0.5.1"
   },
-  "author": "Your Name",
+  "author": "AI-chat",
   "license": "MIT"
 }

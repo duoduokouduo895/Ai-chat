@@ -2,11 +2,14 @@ package org.example.ai_agent.document.pipeline;
 
 import org.example.ai_agent.document.dto.DocumentProcessingMessage;
 import org.example.ai_agent.document.domain.StageLeaseClaim;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.reactive.TransactionalOperator;
 import reactor.core.publisher.Mono;
 
+import java.time.Clock;
+import java.time.LocalDateTime;
 import java.util.function.Supplier;
 
 /** Serializes stage writes with lease takeover, activation and resource deletion. */
@@ -15,10 +18,17 @@ public class IngestionStageTransaction {
 
     private final DatabaseClient database;
     private final TransactionalOperator transaction;
+    private final Clock clock;
 
+    @Autowired
     public IngestionStageTransaction(DatabaseClient database, TransactionalOperator transaction) {
+        this(database, transaction, Clock.systemDefaultZone());
+    }
+
+    IngestionStageTransaction(DatabaseClient database, TransactionalOperator transaction, Clock clock) {
         this.database = database;
         this.transaction = transaction;
+        this.clock = clock;
     }
 
     public <T> Mono<T> execute(StageLeaseClaim claim, DocumentProcessingMessage message,
@@ -64,19 +74,21 @@ public class IngestionStageTransaction {
     }
 
     private Mono<Void> lockRun(StageLeaseClaim claim, DocumentProcessingMessage message) {
+        LocalDateTime now = LocalDateTime.now(clock);
         return database.sql("""
                         SELECT id FROM ingestion_runs
                         WHERE id = :id AND document_id = :documentId
                           AND knowledge_base_id = :knowledgeBaseId
                           AND version_id = :versionId AND generation = :generation
                           AND current_stage = :stage AND status = 'PROCESSING'
-                          AND lease_token = :token AND lease_until > CURRENT_TIMESTAMP
+                          AND lease_token = :token AND lease_until > :now
                         FOR UPDATE
                         """)
                 .bind("id", claim.runId()).bind("documentId", message.getDocumentId())
                 .bind("knowledgeBaseId", message.getKnowledgeBaseId())
                 .bind("versionId", message.getVersionId()).bind("generation", message.getGeneration())
                 .bind("stage", claim.requestedStage().name()).bind("token", claim.leaseToken())
+                .bind("now", now)
                 .map((row, metadata) -> row.get("id", String.class)).one()
                 .switchIfEmpty(Mono.error(new IngestionLeaseLostException(claim.runId(), "STAGE_WRITE")))
                 .then();

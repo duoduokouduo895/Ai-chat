@@ -43,6 +43,9 @@ public class ModelCatalogProperties {
         private boolean retryEnabled = true;
         private int retryMaxAttempts = 2;
         private long retryBackoffMs = 500;
+        private boolean circuitBreakerEnabled = true;
+        private int circuitBreakerFailureThreshold = 3;
+        private long circuitBreakerOpenDurationMs = 30_000;
         private boolean warmupEnabled = true;
         private String warmupHost;
     }
@@ -68,6 +71,12 @@ public class ModelCatalogProperties {
         private ModelType type;
         private boolean enabled = true;
         private String providerModelName;
+        /** 可选：模型级供应商 Base URL，留空时继承全局 langchain4j.open-ai.base-url。 */
+        private String baseUrl;
+        /** 可选：模型级供应商 API Key，留空时继承全局 langchain4j.open-ai.api-key。 */
+        private String apiKey;
+        /** 可选：主模型首字前异常或熔断开启时自动降级的备选聊天模型别名。 */
+        private String fallbackModelAlias;
         /**
          * 兼容旧配置键 models.*.model-name，迁移完成后删除。
          */

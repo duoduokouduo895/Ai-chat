@@ -23,6 +23,16 @@
           v-model="knowledgeBaseIds"
           @mode-change="$emit('mode-change', $event)"
         />
+        <button
+          class="agent-toggle"
+          :class="{ active: localAgentMode }"
+          type="button"
+          :aria-pressed="localAgentMode"
+          title="启用受控 Agent 模式：允许模型自主多步检索知识库与历史归档"
+          @click="toggleAgentMode"
+        >
+          Agent
+        </button>
       </div>
 
       <div class="composer-actions">
@@ -66,6 +76,7 @@ const props = defineProps({
   availableModels: { type: Array, default: () => [] },
   isLoading: { type: Boolean, default: false },
   selectedKnowledgeBaseIds: { type: Array, default: () => [] },
+  agentMode: { type: Boolean, default: false },
   immersive: { type: Boolean, default: false }
 });
 
@@ -73,6 +84,7 @@ const emit = defineEmits([
   'update:message',
   'update:selectedModel',
   'update:selectedKnowledgeBaseIds',
+  'update:agentMode',
   'send',
   'clear',
   'mode-change',
@@ -177,9 +189,18 @@ const localSelectedModel = computed({
   set: (value) => emit('update:selectedModel', value)
 });
 
+const localAgentMode = computed({
+  get: () => props.agentMode,
+  set: (value) => emit('update:agentMode', value)
+});
+
+const toggleAgentMode = () => {
+  localAgentMode.value = !localAgentMode.value;
+};
+
 const handleSend = () => {
   if (!localMessage.value.trim() || props.isLoading) return;
-  emit('send', localMessage.value.trim(), localSelectedModel.value, knowledgeBaseIds.value);
+  emit('send', localMessage.value.trim(), localSelectedModel.value, knowledgeBaseIds.value, localAgentMode.value);
 };
 
 const handleEnterKey = (event) => {
@@ -253,6 +274,32 @@ watch(knowledgeBaseIds, (value) => emit('update:selectedKnowledgeBaseIds', value
 
 .composer-actions {
   gap: 6px;
+}
+
+.agent-toggle {
+  align-items: center;
+  background: transparent;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--border-radius-md);
+  color: var(--text-secondary);
+  cursor: pointer;
+  display: inline-flex;
+  font: inherit;
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
+  min-height: 36px;
+  padding: 0 10px;
+}
+
+.agent-toggle:hover {
+  background: var(--surface-3);
+  color: var(--text-primary);
+}
+
+.agent-toggle.active {
+  background: var(--accent-soft);
+  border-color: var(--border-strong);
+  color: var(--text-primary);
 }
 
 .quiet-action,
