@@ -134,11 +134,50 @@
   border-radius: var(--radius-sm);
   color: var(--text-secondary);
   display: flex;
-  font-family: var(--font-mono);
   font-size: var(--font-size-xs);
+  gap: 8px;
   justify-content: space-between;
   margin-bottom: 14px;
   padding: 7px 10px;
+}
+
+.test-account-meta {
+  align-items: center;
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+}
+
+.test-account-label {
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.test-account-user {
+  color: var(--text-strong);
+  font-size: 11.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.test-account-action {
+  background: transparent;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-xs);
+  color: var(--text-secondary);
+  cursor: pointer;
+  flex-shrink: 0;
+  font: inherit;
+  font-size: 11px;
+  padding: 3px 8px;
+  transition: background-color var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast);
+}
+
+.test-account-action:hover {
+  background: var(--surface-2);
+  border-color: var(--border-strong);
+  color: var(--text-strong);
 }
 
 @keyframes auth-spin {
