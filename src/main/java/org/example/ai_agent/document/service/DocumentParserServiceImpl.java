@@ -43,7 +43,7 @@ public class DocumentParserServiceImpl implements DocumentParserService {
     private final DocumentProcessingProperties processingProperties;
     private final Scheduler documentParsingScheduler;
     
-    @Value("${knowledge-base.document.supported-types}")
+    @Value("${knowledge-base.document.supported-types:pdf,docx,doc,txt,md,pptx,xlsx}")
     private String[] supportedTypes;
 
     public DocumentParserServiceImpl(DocumentParser documentParser,

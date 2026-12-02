@@ -6,11 +6,15 @@ import org.example.ai_agent.document.dto.DocumentBatchUploadDto;
 import org.example.ai_agent.document.dto.DocumentDto;
 import org.example.ai_agent.document.service.DocumentChunkService;
 import org.example.ai_agent.document.service.DocumentService;
+import org.springframework.core.io.InputStreamResource;
+import org.springframework.core.io.Resource;
+import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
+import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -23,6 +27,7 @@ import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
+import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -89,8 +94,19 @@ public class KnowledgeDocumentController {
 
     @GetMapping("/admin/documents")
     public Flux<DocumentDto> getAllDocumentsForAdmin(@RequestParam(defaultValue = "0") Integer page,
-                                                      @RequestParam(defaultValue = "20") Integer size) {
-        return documentService.getAllDocuments(page, size);
+                                                     @RequestParam(defaultValue = "20") Integer size,
+                                                     Authentication authentication) {
+        return accessContextResolver.resolve(authentication)
+                .flatMapMany(access -> {
+                    if (!access.isAdmin()) {
+                        return Flux.error(new SecurityException("当前用户无权访问管理员资源"));
+                    }
+                    if (access.isRecoveryAdmin()) {
+                        return documentService.getAllDocuments(page, size);
+                    }
+                    return documentService.getVisibleDocumentsForAdmin(
+                            access.userId(), access.isMaintainer(), page, size);
+                });
     }
 
     @GetMapping("/admin/documents/page")
@@ -99,8 +115,19 @@ public class KnowledgeDocumentController {
             @RequestParam(defaultValue = "10") Integer size,
             @RequestParam(required = false) String keyword,
             @RequestParam(required = false) String parseStatus,
-            @RequestParam(required = false) String embeddingStatus) {
-        return documentService.getAllDocumentsPage(page, size, keyword, parseStatus, embeddingStatus);
+            @RequestParam(required = false) String embeddingStatus,
+            Authentication authentication) {
+        return accessContextResolver.resolve(authentication)
+                .flatMap(access -> {
+                    if (!access.isAdmin()) {
+                        return Mono.error(new SecurityException("当前用户无权访问管理员资源"));
+                    }
+                    if (access.isRecoveryAdmin()) {
+                        return documentService.getAllDocumentsPage(page, size, keyword, parseStatus, embeddingStatus);
+                    }
+                    return documentService.getVisibleDocumentsPageForAdmin(
+                            access.userId(), access.isMaintainer(), page, size, keyword, parseStatus, embeddingStatus);
+                });
     }
 
     @GetMapping("/documents/{id}")
@@ -119,17 +146,70 @@ public class KnowledgeDocumentController {
     }
 
     @GetMapping("/documents/{id}/download")
-    public Mono<ResponseEntity<Object>> downloadDocument(@PathVariable Long id, Authentication authentication) {
-        return getDocument(id, authentication)
-                .flatMap(document -> {
-                    if (document.getOssUrl() == null) {
-                        return Mono.just(ResponseEntity.notFound().build());
-                    }
-                    HttpHeaders headers = new HttpHeaders();
-                    headers.add("Location", document.getOssUrl());
-                    headers.add("Content-Disposition", "attachment; filename=\"" + document.getFileName() + "\"");
-                    return Mono.just(ResponseEntity.status(HttpStatus.FOUND).headers(headers).build());
+    public Mono<ResponseEntity<Resource>> downloadDocument(@PathVariable Long id, Authentication authentication) {
+        return accessContextResolver.resolve(authentication)
+                .flatMap(access -> {
+                    Mono<DocumentDto> docMono = access.isMaintainer() && !access.isRecoveryAdmin()
+                            ? documentService.getDocument(id, access.userId(), false, true)
+                            : documentService.getDocument(id, access.userId(), access.isRecoveryAdmin());
+                    return docMono.flatMap(document -> {
+                        String url = document.getOssUrl();
+                        if (isExternalHttpUrl(url)) {
+                            HttpHeaders headers = new HttpHeaders();
+                            headers.add(HttpHeaders.LOCATION, url);
+                            headers.setContentDisposition(ContentDisposition.attachment()
+                                    .filename(safeDownloadFileName(document.getFileName(), id), StandardCharsets.UTF_8)
+                                    .build());
+                            return Mono.just(ResponseEntity.status(HttpStatus.FOUND).headers(headers).<Resource>build());
+                        }
+                        if (!StringUtils.hasText(document.getOssPath()) && !StringUtils.hasText(url)) {
+                            return Mono.just(ResponseEntity.<Resource>notFound().build());
+                        }
+                        Mono<DocumentService.DocumentDownloadResource> downloadMono = access.isMaintainer() && !access.isRecoveryAdmin()
+                                ? documentService.openDocumentDownload(id, access.userId(), false, true)
+                                : documentService.openDocumentDownload(id, access.userId(), access.isRecoveryAdmin(), access.isMaintainer());
+                        return downloadMono.map(resource -> {
+                            HttpHeaders headers = new HttpHeaders();
+                            headers.setContentType(resolveMediaType(resource.fileType()));
+                            headers.setContentDisposition(ContentDisposition.attachment()
+                                    .filename(safeDownloadFileName(resource.fileName(), id), StandardCharsets.UTF_8)
+                                    .build());
+                            if (resource.fileSize() != null && resource.fileSize() >= 0) {
+                                headers.setContentLength(resource.fileSize());
+                            }
+                            return ResponseEntity.ok()
+                                    .headers(headers)
+                                    .<Resource>body(new InputStreamResource(resource.inputStream()));
+                        });
+                    });
                 });
+    }
+
+    private boolean isExternalHttpUrl(String url) {
+        if (!StringUtils.hasText(url)) {
+            return false;
+        }
+        String lower = url.trim().toLowerCase();
+        return lower.startsWith("http://") || lower.startsWith("https://");
+    }
+
+    private String safeDownloadFileName(String raw, Long id) {
+        if (!StringUtils.hasText(raw)) {
+            return "document-" + id;
+        }
+        return raw.replaceAll("[\\r\\n\"\\\\/]+", "_");
+    }
+
+    private MediaType resolveMediaType(String fileType) {
+        if (!StringUtils.hasText(fileType)) {
+            return MediaType.APPLICATION_OCTET_STREAM;
+        }
+        return switch (fileType.trim().toLowerCase()) {
+            case "md", "markdown" -> MediaType.parseMediaType("text/markdown;charset=UTF-8");
+            case "txt" -> MediaType.TEXT_PLAIN;
+            case "pdf" -> MediaType.APPLICATION_PDF;
+            default -> MediaType.APPLICATION_OCTET_STREAM;
+        };
     }
 
     @PostMapping("/documents/{id}/reparse")

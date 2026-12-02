@@ -45,7 +45,7 @@ public class InitialTeamAdminBootstrap {
         bootstrapIfNeeded()
                 .subscribe(
                         ignored -> { },
-                        error -> log.error("初始化首个团队管理员失败: errorType={}", error.getClass().getSimpleName(), error)
+                        error -> log.error("初始化首个团队管理员失败: errorType={}", error.getClass().getSimpleName())
                 );
     }
 
@@ -53,6 +53,21 @@ public class InitialTeamAdminBootstrap {
         String username = authPolicyProperties.getBootstrapAdminUsername();
         String password = authPolicyProperties.getBootstrapAdminPassword();
         if (!StringUtils.hasText(username) || !StringUtils.hasText(password)) {
+            if (authPolicyProperties.isSelfHostedMode()) {
+                return teamRoleService.countAdmins()
+                        .doOnNext(adminCount -> {
+                            if (adminCount == null || adminCount == 0) {
+                                log.warn("自托管模式已开启但系统尚无团队管理员，且未配置 APP_AUTH_BOOTSTRAP_ADMIN_USERNAME/PASSWORD；"
+                                        + "请通过环境变量初始化首个管理员或使用实例恢复账号登录管理端开通成员。");
+                            }
+                        })
+                        .thenReturn(false);
+            }
+            return Mono.just(false);
+        }
+
+        if (password.trim().length() < 8) {
+            log.warn("首个团队管理员引导跳过：APP_AUTH_BOOTSTRAP_ADMIN_PASSWORD 长度不足 8 位，请配置强口令后重启");
             return Mono.just(false);
         }
 
@@ -68,7 +83,7 @@ public class InitialTeamAdminBootstrap {
                     }
                     return userRepository.findByUsername(normalizedUsername)
                             .flatMap(existing -> {
-                                log.warn("首个团队管理员引导跳过：用户名 {} 已存在，不覆盖密码", normalizedUsername);
+                                log.warn("首个团队管理员引导跳过：配置的账号已存在");
                                 return Mono.just(false);
                             })
                             .switchIfEmpty(Mono.defer(() -> createInitialAdmin(normalizedUsername, password, email)));
@@ -92,8 +107,7 @@ public class InitialTeamAdminBootstrap {
                 .flatMap(saved -> {
                     Set<TeamRole> roles = EnumSet.of(TeamRole.MEMBER, TeamRole.MAINTAINER, TeamRole.ADMIN);
                     return teamRoleService.grantRoles(saved.getUserId(), roles, saved.getUserId())
-                            .doOnSuccess(ignored -> log.info("已初始化首个团队管理员账号: userId={}, username={}",
-                                    saved.getUserId(), saved.getUsername()))
+                            .doOnSuccess(ignored -> log.info("已初始化首个团队管理员账号"))
                             .thenReturn(true);
                 });
     }

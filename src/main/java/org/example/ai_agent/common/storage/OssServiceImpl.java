@@ -6,6 +6,7 @@ import com.aliyun.oss.model.ObjectMetadata;
 import com.aliyun.oss.model.OSSObject;
 import lombok.extern.slf4j.Slf4j;
 import org.example.ai_agent.common.exception.ExternalDependencyException;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
@@ -26,6 +27,7 @@ import java.util.UUID;
  */
 @Slf4j
 @Service
+@ConditionalOnProperty(prefix = "app.storage", name = "type", havingValue = "oss", matchIfMissing = true)
 public class OssServiceImpl implements OssService {
     
     private final OssProperties ossProperties;

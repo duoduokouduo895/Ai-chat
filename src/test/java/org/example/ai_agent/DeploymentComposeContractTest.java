@@ -134,6 +134,37 @@ class DeploymentComposeContractTest {
         assertTrue(upgrade.contains("dns_mutation=none"));
     }
 
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldProvideStandaloneSelfHostComposeWithoutCloudDependencies() throws IOException {
+        String rawYaml = Files.readString(rootFile("compose.selfhost.yaml"));
+        String envExample = Files.readString(rootFile(".env.selfhost.example"));
+
+        org.yaml.snakeyaml.Yaml yaml = new org.yaml.snakeyaml.Yaml();
+        java.util.Map<String, Object> parsed = yaml.load(rawYaml);
+        java.util.Map<String, Object> services = (java.util.Map<String, Object>) parsed.get("services");
+        java.util.Map<String, Object> volumes = (java.util.Map<String, Object>) parsed.get("volumes");
+        java.util.Map<String, Object> networks = (java.util.Map<String, Object>) parsed.get("networks");
+
+        assertTrue(services.keySet().containsAll(
+                java.util.List.of("mysql", "redis", "rabbitmq", "elasticsearch", "backend", "web")));
+        assertTrue(volumes.keySet().containsAll(
+                java.util.List.of("mysql_data", "redis_data", "rabbitmq_data", "es_data", "storage_data")));
+        assertTrue(networks.containsKey("selfhost-net"));
+        assertFalse(networks.toString().contains("external=true"));
+        assertFalse(networks.toString().contains("middleware-net"));
+        assertFalse(networks.toString().contains("aidiag-telemetry"));
+        assertFalse(services.toString().contains("aliyun.oss"));
+        assertTrue(rawYaml.contains("APP_STORAGE_TYPE: local"));
+        assertTrue(rawYaml.contains("APP_STORAGE_LOCAL_ROOT: /var/lib/ai-chat/storage"));
+        assertTrue(rawYaml.contains("APP_AUTH_SELF_HOSTED_MODE"));
+        assertTrue(rawYaml.contains("OTEL_SDK_DISABLED: \"true\""));
+
+        assertTrue(envExample.contains("APP_AUTH_SELF_HOSTED_MODE=true"));
+        assertTrue(envExample.contains("APP_AUTH_BOOTSTRAP_ADMIN_USERNAME="));
+        assertTrue(envExample.contains("JWT_SECRET="));
+    }
+
     private Path rootFile(String relativePath) {
         return Path.of(System.getProperty("project.root.dir"), relativePath);
     }

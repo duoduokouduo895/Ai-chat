@@ -7,6 +7,8 @@ RUN mvn -B -ntp dependency:copy \
     -DoutputDirectory=/otel
 
 COPY compose.cloud.yaml ./compose.cloud.yaml
+COPY compose.selfhost.yaml ./compose.selfhost.yaml
+COPY .env.selfhost.example ./.env.selfhost.example
 COPY deploy ./deploy
 COPY src ./src
 RUN mvn -B -ntp verify
@@ -24,7 +26,8 @@ COPY --from=build /workspace/target/ai-chat-*.jar /opt/aichat/application.jar
 COPY --from=build /otel/opentelemetry-javaagent-2.29.0.jar /opt/otel/opentelemetry-javaagent.jar
 COPY deploy/docker-entrypoint.sh /opt/aichat/bin/docker-entrypoint.sh
 
-RUN chown -R aichat:aichat /opt/aichat \
+RUN mkdir -p /var/lib/ai-chat/storage /var/log/ai-chat \
+    && chown -R aichat:aichat /opt/aichat /var/lib/ai-chat /var/log/ai-chat \
     && chmod 0555 /opt/aichat/bin/docker-entrypoint.sh
 
 USER 10001:10001
