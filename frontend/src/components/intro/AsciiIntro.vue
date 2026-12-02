@@ -13,7 +13,7 @@
       @pointerleave="resetPointer"
     ></button>
     <div v-if="phase === 'idle'" class="ascii-intro__masthead">
-      <span class="ascii-intro__brand" aria-hidden="true">dduo<span> / </span>AI–CHAT</span>
+      <span class="ascii-intro__brand" aria-hidden="true">dduo<span> / </span>TeamKB</span>
     </div>
     <button class="ascii-intro__skip" type="button" @click="finish">跳过开场 <span aria-hidden="true">↗</span></button>
     <div

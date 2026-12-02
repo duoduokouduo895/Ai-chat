@@ -1,67 +1,155 @@
-/* Dduo graphite workspace tokens. Compatibility aliases stay in this file while
-   the feature panels migrate away from their older local styles. */
+/* TeamKB — "The Precision Operations Desk" (DESIGN.md normative tokens)
+   Layer 1: Graphite & semantic primitives
+   Layer 2: Semantic surface / ink / action / role tokens
+   Layer 3: Compatibility aliases for shared utilities */
 :root {
   color-scheme: dark;
 
-  --canvas: #0c0c0d;
-  --surface-1: #141416;
-  --surface-2: #18181b;
-  --surface-3: #232326;
-  --surface-hover: #2b2b2f;
-  --border-subtle: #27272a;
-  --border-strong: #3f3f46;
-  --accent-color: #ffffff;
-  --accent-hover: #e4e4e7;
-  --accent-soft: #232326;
+  /* ── Layer 1: Primitive Palette (Cool Graphite Dark) ── */
+  --p-graphite-950: #09090b; /* Canvas */
+  --p-graphite-900: #0f0f12; /* Sidebar / Queue / Inspector */
+  --p-graphite-850: #141417; /* Panel / Composer / Table Header */
+  --p-graphite-800: #1c1c21; /* Hover / Segmented Track / Event Pill */
+  --p-graphite-750: #24242b; /* Active Selection */
 
-  --primary-color: var(--accent-color);
-  --primary-hover: var(--accent-hover);
-  --success-color: oklch(0.72 0.15 155);
-  --success-hover: oklch(0.66 0.15 155);
-  --danger-color: oklch(0.67 0.19 25);
-  --warning-color: oklch(0.78 0.14 80);
-  --info-color: oklch(0.73 0.12 230);
+  --p-line-subtle: #1f1f24;
+  --p-line-default: #2c2c34;
+  --p-line-strong: #3f3f4a;
 
-  --success-bg: oklch(0.24 0.05 155);
-  --success-text: oklch(0.82 0.12 155);
-  --warning-bg: oklch(0.25 0.055 80);
-  --warning-text: oklch(0.86 0.12 80);
-  --danger-bg: oklch(0.24 0.06 25);
-  --danger-text: oklch(0.82 0.12 25);
-  --info-bg: oklch(0.24 0.045 230);
-  --info-text: oklch(0.82 0.1 230);
-  --info-border: oklch(0.43 0.08 230);
-  --info-hover-bg: oklch(0.28 0.055 230);
-  --info-hover-border: oklch(0.51 0.09 230);
+  --p-ink-primary: #f2f2f5;
+  --p-ink-secondary: #a1a1aa;
+  --p-ink-muted: #71717a;
 
-  --text-primary: #f4f4f5;
-  --text-secondary: #a1a1aa;
-  --text-muted: #a1a1aa;
-  --text-accent: #f4f4f5;
-  --text-on-accent: #0c0c0d;
-  --text-white: #f4f4f5;
-  --text-white-muted: #a1a1aa;
+  --p-paper-bg: #f2f2f5;
+  --p-paper-hover: #dcdce2;
+  --p-paper-ink: #09090b;
 
+  /* Semantic Chromatic Roles (<= 8% surface) */
+  --p-cobalt-500: #3b82f6;
+  --p-cobalt-400: #60a5fa;
+  --p-cobalt-bg: #172540;
+  --p-cobalt-border: #253e6b;
+
+  --p-amber-bg: #241f14;
+  --p-amber-border: #4a3c1f;
+  --p-amber-ink: #e5c07b;
+
+  --p-emerald-500: #22c55e;
+  --p-emerald-bg: #12291c;
+  --p-emerald-border: #1f4d33;
+  --p-emerald-ink: #86efac;
+
+  --p-crimson-500: #ef4444;
+  --p-crimson-bg: #2c1517;
+  --p-crimson-border: #5c2529;
+  --p-crimson-ink: #fca5a5;
+
+  /* ── Layer 2: Semantic Surface & Ink Tokens ── */
+  --canvas: var(--p-graphite-950);
+  --surface-0: var(--p-graphite-950);
+  --surface-1: var(--p-graphite-900);
+  --surface-2: var(--p-graphite-850);
+  --surface-3: var(--p-graphite-800);
+  --surface-4: var(--p-graphite-750);
+  --surface-hover: var(--p-graphite-800);
+  --surface-active: var(--p-graphite-750);
+
+  --text-strong: var(--p-ink-primary);
+  --text-primary: var(--p-ink-primary);
+  --text-secondary: var(--p-ink-secondary);
+  --text-muted: var(--p-ink-muted);
+  --text-accent: var(--p-cobalt-400);
+  --text-on-accent: var(--p-paper-ink);
+  --text-white: var(--p-ink-primary);
+  --text-white-muted: var(--p-ink-secondary);
+
+  --border-subtle: var(--p-line-subtle);
+  --border-default: var(--p-line-default);
+  --border-strong: var(--p-line-strong);
+
+  /* High-Contrast Monochrome Primary Action */
+  --accent: var(--p-paper-bg);
+  --accent-color: var(--p-paper-bg);
+  --accent-hover: var(--p-paper-hover);
+  --accent-soft: var(--p-graphite-800);
+  --accent-border: var(--p-line-strong);
+
+  /* Interactive Focus & Link / Maintainer Reply */
+  --focus-ring: var(--p-cobalt-500);
+  --link-color: var(--p-cobalt-400);
+  --reply-bg: var(--p-cobalt-bg);
+  --reply-border: var(--p-cobalt-border);
+
+  /* Privacy & Scope Semantic Tokens */
+  --scope-team-fg: var(--p-emerald-ink);
+  --scope-team-bg: var(--p-emerald-bg);
+  --scope-team-border: var(--p-emerald-border);
+
+  --scope-internal-fg: var(--p-amber-ink);
+  --scope-internal-bg: var(--p-amber-bg);
+  --scope-internal-border: var(--p-amber-border);
+
+  --scope-private-fg: var(--p-ink-secondary);
+  --scope-private-bg: var(--p-graphite-800);
+  --scope-private-border: var(--p-line-default);
+
+  /* Status Semantic Aliases */
+  --primary-color: var(--p-paper-bg);
+  --primary-hover: var(--p-paper-hover);
+  --success-color: var(--p-emerald-500);
+  --success-hover: #16a34a;
+  --success-bg: var(--p-emerald-bg);
+  --success-text: var(--p-emerald-ink);
+  --success-border: var(--p-emerald-border);
+
+  --warning-color: var(--p-amber-ink);
+  --warning-bg: var(--p-amber-bg);
+  --warning-text: var(--p-amber-ink);
+  --warning-border: var(--p-amber-border);
+
+  --danger-color: var(--p-crimson-500);
+  --danger-bg: var(--p-crimson-bg);
+  --danger-text: var(--p-crimson-ink);
+  --danger-border: var(--p-crimson-border);
+
+  --info-color: var(--p-cobalt-500);
+  --info-bg: var(--p-cobalt-bg);
+  --info-text: var(--p-cobalt-400);
+  --info-border: var(--p-cobalt-border);
+  --info-hover-bg: #1e3257;
+  --info-hover-border: #33548c;
+
+  /* ── Layer 3: Legacy Compatibility Aliases ── */
   --bg-primary: var(--canvas);
   --bg-secondary: var(--surface-1);
   --bg-tertiary: var(--surface-2);
   --bg-dark: var(--surface-1);
   --bg-darker: var(--surface-2);
   --bg-sidebar: var(--surface-1);
-  --bg-glass: color-mix(in srgb, var(--surface-2) 88%, transparent);
-  --bg-glass-hover: color-mix(in srgb, var(--surface-3) 92%, transparent);
+  --bg-glass: var(--surface-2);
+  --bg-glass-hover: var(--surface-3);
 
   --border-light: var(--border-subtle);
-  --border-medium: var(--border-strong);
+  --border-medium: var(--border-default);
   --border-dark: var(--border-subtle);
-  --border-focus: var(--text-secondary);
-  --border-glass: color-mix(in srgb, var(--border-strong) 45%, transparent);
+  --border-focus: var(--focus-ring);
+  --border-glass: var(--border-default);
 
   --shadow-sm: none;
-  --shadow-md: none;
-  --shadow-lg: none;
+  --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.45);
+  --shadow-lg: 0 16px 48px rgba(0, 0, 0, 0.55);
   --shadow-primary: none;
   --shadow-success: none;
+
+  /* ── Typography & Fixed Product Scale ── */
+  --font-family: Inter, 'Segoe UI', -apple-system, BlinkMacSystemFont, 'Microsoft YaHei', sans-serif;
+  --font-mono: 'JetBrains Mono', 'SF Mono', 'Cascadia Code', Consolas, monospace;
+  --font-size-xs: 12px;
+  --font-size-sm: 13px;
+  --font-size-base: 14px;
+  --font-size-md: 15px;
+  --font-size-lg: 20px;
+  --font-size-xl: 22px;
 
   --spacing-xs: 4px;
   --spacing-sm: 8px;
@@ -69,36 +157,31 @@
   --spacing-lg: 16px;
   --spacing-xl: 20px;
   --spacing-2xl: 24px;
-  
-  --font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
-  --font-mono: 'SFMono-Regular', Consolas, 'Liberation Mono', monospace;
-  --font-size-xs: 12px;
-  --font-size-sm: 14px;
-  --font-size-base: 16px;
-  --font-size-md: 18px;
-  --font-size-lg: 20px;
-  --font-size-xl: 24px;
-  
-  --border-radius-base: 8px;
-  --border-radius-sm: 4px;
-  --border-radius-md: 8px;
-  --border-radius-lg: 12px;
-  --border-radius-xl: 18px;
-  --border-radius-full: 50%;
-  
-  --transition-base: 180ms cubic-bezier(0.22, 1, 0.36, 1);
-  --transition-fast: 150ms cubic-bezier(0.22, 1, 0.36, 1);
-  --transition-normal: 200ms cubic-bezier(0.22, 1, 0.36, 1);
-  --transition-slow: 240ms cubic-bezier(0.22, 1, 0.36, 1);
 
-  --activity-rail-width: 64px;
-  --history-drawer-width: 288px;
-  --sidebar-width: var(--history-drawer-width);
-  --header-height: 60px;
-  --chat-input-height: 140px;
-  --chat-column-width: 860px;
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --border-radius-base: 6px;
+  --border-radius-sm: 4px;
+  --border-radius-md: 6px;
+  --border-radius-lg: 8px;
+  --border-radius-xl: 10px;
+  --border-radius-full: 999px;
+
+  --transition-fast: 150ms cubic-bezier(0.25, 1, 0.5, 1);
+  --transition-base: 200ms cubic-bezier(0.25, 1, 0.5, 1);
+  --transition-normal: 200ms cubic-bezier(0.25, 1, 0.5, 1);
+  --transition-slow: 240ms cubic-bezier(0.25, 1, 0.5, 1);
+
+  --sidebar-width: 220px;
+  --sidebar-collapsed-width: 56px;
+  --activity-rail-width: var(--sidebar-width);
+  --header-height: 48px;
+  --chat-column-width: 760px;
 
   --z-dropdown: 1000;
+  --z-drawer: 1030;
   --z-modal: 1050;
   --z-tooltip: 1060;
 }

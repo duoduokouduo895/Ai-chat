@@ -3,10 +3,239 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Dduo Chat</title>
+    <title>TeamKB</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --canvas: #09090b;
+        --surface-1: #0f0f12;
+        --surface-2: #141417;
+        --surface-3: #1c1c21;
+        --border-subtle: #1f1f24;
+        --text-primary: #f2f2f5;
+        --text-secondary: #a1a1aa;
+        --text-muted: #71717a;
+        --accent: #f2f2f5;
+        --font-family: Inter, 'Segoe UI', -apple-system, BlinkMacSystemFont, 'Microsoft YaHei', sans-serif;
+        --font-mono: 'JetBrains Mono', 'SF Mono', 'Cascadia Code', Consolas, monospace;
+        --activity-rail-width: 220px;
+      }
+
+      html, body {
+        background: var(--canvas);
+        color: var(--text-primary);
+        font-family: var(--font-family);
+        margin: 0;
+        min-height: 100%;
+        overflow-x: hidden;
+        padding: 0;
+        width: 100%;
+      }
+
+      #app {
+        min-height: 100%;
+        width: 100%;
+      }
+
+      #startup-shell,
+      #startup-shell * {
+        box-sizing: border-box;
+      }
+
+      #startup-shell {
+        background: var(--canvas);
+        color: var(--text-primary);
+        display: flex;
+        inset: 0;
+        max-width: 100%;
+        overflow: hidden;
+        pointer-events: none;
+        position: fixed;
+        transition: opacity 180ms cubic-bezier(0.4, 0, 1, 1);
+        width: 100%;
+        z-index: 20;
+      }
+
+      #startup-shell.is-leaving {
+        opacity: 0;
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        #startup-shell {
+          transition: none;
+        }
+      }
+
+      .startup-rail {
+        align-items: stretch;
+        background: var(--surface-1);
+        border-right: 1px solid var(--border-subtle);
+        display: flex;
+        flex: 0 0 var(--activity-rail-width);
+        flex-direction: column;
+        gap: 8px;
+        height: 100%;
+        padding: 14px 12px;
+        width: var(--activity-rail-width);
+      }
+
+      .startup-brand {
+        color: #f2ede4;
+        font-family: var(--font-mono);
+        font-size: 13px;
+        font-weight: 700;
+        letter-spacing: 0.06em;
+        line-height: 28px;
+        margin-bottom: 10px;
+      }
+
+      .startup-rail-slot,
+      .startup-rail-foot {
+        background: var(--surface-2);
+        border: 1px solid var(--border-subtle);
+        border-radius: 6px;
+        display: block;
+        flex: 0 0 36px;
+        height: 36px;
+        width: 100%;
+      }
+
+      .startup-rail-foot {
+        margin-top: auto;
+      }
+
+      .startup-main {
+        display: flex;
+        flex: 1;
+        flex-direction: column;
+        min-width: 0;
+        overflow: hidden;
+      }
+
+      .startup-mobile-header {
+        display: none;
+      }
+
+      .startup-empty {
+        align-items: center;
+        display: flex;
+        flex: 1;
+        flex-direction: column;
+        justify-content: center;
+        min-width: 0;
+        overflow: hidden;
+        padding: 36px 20px 12px;
+        text-align: center;
+      }
+
+      .startup-wordmark {
+        color: var(--text-primary);
+        font-family: var(--font-mono);
+        font-size: 28px;
+        font-weight: 700;
+        letter-spacing: 0.12em;
+      }
+
+      .startup-kicker {
+        font-size: 30px;
+        font-weight: 700;
+        letter-spacing: -0.03em;
+        margin: 12px 0 0;
+      }
+
+      .startup-copy {
+        color: var(--text-muted);
+        font-size: 14px;
+        margin: 8px 0 0;
+      }
+
+      .startup-composer {
+        background: var(--surface-2);
+        border: 1px solid var(--border-subtle);
+        border-radius: 4px;
+        margin: 14px auto 18px;
+        max-width: 860px;
+        padding: 13px;
+        width: calc(100% - 36px);
+      }
+
+      .startup-input {
+        background: transparent;
+        border: 0;
+        color: var(--text-muted);
+        display: block;
+        font: inherit;
+        min-height: 52px;
+        opacity: 0.7;
+        outline: none;
+        resize: none;
+        width: 100%;
+      }
+
+      @media (max-width: 768px) {
+        .startup-rail {
+          display: none;
+        }
+
+        .startup-mobile-header {
+          align-items: center;
+          background: var(--surface-1);
+          border-bottom: 1px solid var(--border-subtle);
+          display: flex;
+          flex: 0 0 54px;
+          justify-content: space-between;
+          min-width: 0;
+          padding: 5px 10px;
+        }
+
+        .startup-mobile-header strong {
+          font-size: 14px;
+        }
+
+        .startup-mobile-header span {
+          color: var(--text-secondary);
+          font-size: 12px;
+        }
+
+        .startup-empty {
+          padding: 24px 12px 8px;
+        }
+
+        .startup-kicker {
+          font-size: 26px;
+        }
+
+        .startup-composer {
+          margin: 10px auto 12px;
+          width: calc(100% - 24px);
+        }
+      }
+    </style>
   </head>
   <body>
     <div id="app"></div>
+    <div id="startup-shell" role="status" aria-live="polite" aria-busy="true">
+      <aside class="startup-rail" aria-hidden="true">
+        <span class="startup-brand">TeamKB</span>
+        <span class="startup-rail-slot"></span>
+        <span class="startup-rail-slot"></span>
+        <span class="startup-rail-slot"></span>
+        <span class="startup-rail-foot"></span>
+      </aside>
+      <div class="startup-main">
+        <div class="startup-mobile-header" aria-hidden="true">
+          <strong>TeamKB</strong>
+          <span>问答</span>
+        </div>
+        <div class="startup-empty">
+          <span class="startup-wordmark" aria-hidden="true">TeamKB</span>
+          <p class="startup-copy">加载中</p>
+        </div>
+        <div class="startup-composer" aria-hidden="true">
+          <textarea class="startup-input" disabled placeholder="输入问题…" rows="1" tabindex="-1"></textarea>
+        </div>
+      </div>
+    </div>
     <script type="module" src="/src/main.js"></script>
   </body>
 </html>

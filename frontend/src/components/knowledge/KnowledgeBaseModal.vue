@@ -28,18 +28,17 @@
         <!-- 知识库名称 -->
         <div class="form-group">
           <label for="kb-name" class="form-label">
-            知识库名称 <span class="required">*</span>
+            名称 <span class="required">*</span>
           </label>
           <input
             id="kb-name"
             v-model="formData.name"
             type="text"
             class="form-input"
-            placeholder="请输入知识库名称"
+            placeholder="输入知识库名称"
             required
             maxlength="100"
           >
-          <small class="form-help">1-100个字符，建议使用有意义的名称</small>
         </div>
 
         <!-- 知识库描述 -->
@@ -49,44 +48,55 @@
             id="kb-description"
             v-model="formData.description"
             class="form-textarea"
-            placeholder="请输入知识库描述（可选）"
+            placeholder="简述用途（可选）"
             rows="3"
             maxlength="500"
           ></textarea>
-          <small class="form-help">最多500个字符，描述知识库的用途和内容</small>
         </div>
 
         <!-- 可见性设置 -->
         <div class="form-group">
-          <label class="form-label">可见性设置</label>
+          <label class="form-label">可见范围</label>
           <div class="radio-group">
             <label class="radio-item">
               <input
-                v-model="formData.isPublic"
+                v-model="formData.visibilityScope"
                 type="radio"
-                :value="false"
+                value="PRIVATE"
                 class="radio-input"
               >
               <span class="radio-label">
-                <span class="radio-icon">🔒</span>
+                <span class="scope-pill scope-private">个人私有</span>
                 <span class="radio-text">
-                  <strong>私有</strong>
-                  <small>仅创建者可见和使用</small>
+                  <small>仅本人可见</small>
                 </span>
               </span>
             </label>
             <label class="radio-item">
               <input
-                v-model="formData.isPublic"
+                v-model="formData.visibilityScope"
                 type="radio"
-                :value="true"
+                value="TEAM_ALL"
                 class="radio-input"
               >
               <span class="radio-label">
-                <span class="radio-icon">🌐</span>
+                <span class="scope-pill scope-team">团队手册</span>
                 <span class="radio-text">
-                  <strong>公开</strong>
-                  <small>所有用户都可以查看和使用</small>
+                  <small>全员可见</small>
+                </span>
+              </span>
+            </label>
+            <label v-if="isMaintainer || formData.visibilityScope === 'MAINTAINER_ONLY'" class="radio-item">
+              <input
+                v-model="formData.visibilityScope"
+                type="radio"
+                value="MAINTAINER_ONLY"
+                class="radio-input"
+              >
+              <span class="radio-label">
+                <span class="scope-pill scope-internal">内部排障笔记</span>
+                <span class="radio-text">
+                  <small>仅维护者可见</small>
                 </span>
               </span>
             </label>
@@ -119,13 +129,12 @@
               type="text"
               class="tag-input"
               aria-label="添加标签"
-              placeholder="输入标签后按回车添加"
+              placeholder="输入后回车添加"
               @keydown.enter.prevent="addTag"
               @keydown.space.prevent="addTag"
               maxlength="20"
             >
           </div>
-          <small class="form-help">标签用于分类和搜索，每个标签最多20个字符</small>
         </div>
 
         <!-- 高级设置 -->
@@ -212,6 +221,10 @@ const props = defineProps({
     default: null
   },
   isEdit: {
+    type: Boolean,
+    default: false
+  },
+  isMaintainer: {
     type: Boolean,
     default: false
   }

@@ -14,22 +14,30 @@ const parseJsonPayload = (data, fallback = {}) => {
     return fallback;
   }
 };
-
-const dispatchEvent = async (eventName, data, handlers) => {
+const dispatchEvent = async (eventName, data, eventId, hasExplicitEvent, handlers) => {
   if (eventName === 'complete') {
     const payload = data === DONE_MARKER
       ? { type: 'complete' }
       : parseJsonPayload(data, { type: 'complete' });
+    if (eventId && !payload.turnId) {
+      payload.turnId = eventId;
+    }
     handlers.onComplete?.(payload);
     return true;
   }
 
-  if (data === DONE_MARKER) {
-    handlers.onComplete?.({ type: 'complete' });
+  // 仅对未声明 event: 头的旧式兼容帧识别 [DONE] / complete JSON，
+  // 避免显式 event: message 中的正常回答文本被误判为流结束控制帧。
+  if (!hasExplicitEvent && data === DONE_MARKER) {
+    const payload = { type: 'complete' };
+    if (eventId) {
+      payload.turnId = eventId;
+    }
+    handlers.onComplete?.(payload);
     return true;
   }
 
-  if (eventName === 'message' && data.startsWith('{')) {
+  if (!hasExplicitEvent && eventName === 'message' && data.startsWith('{')) {
     const compatibilityPayload = parseJsonPayload(data, null);
     if (compatibilityPayload?.type === 'complete' && typeof compatibilityPayload.turnId === 'string') {
       handlers.onComplete?.(compatibilityPayload);
@@ -57,6 +65,8 @@ const dispatchEvent = async (eventName, data, handlers) => {
 
   if (eventName === 'retrieval') {
     handlers.onRetrieval?.(parseJsonPayload(data, null));
+  } else if (eventName === 'tool') {
+    handlers.onTool?.(parseJsonPayload(data, null));
   } else if (eventName === 'message') {
     handlers.onMessage?.(data);
   }
@@ -71,18 +81,35 @@ const processLine = async (line, state, handlers) => {
 
   if (!normalizedLine) {
     if (state.data !== null) {
-      const shouldStop = await dispatchEvent(state.eventName, state.data, handlers);
+      const shouldStop = await dispatchEvent(
+        state.eventName,
+        state.data,
+        state.eventId,
+        state.hasExplicitEvent,
+        handlers
+      );
       state.eventName = 'message';
       state.data = null;
+      state.eventId = null;
+      state.hasExplicitEvent = false;
       return shouldStop;
     }
 
     state.eventName = 'message';
+    state.eventId = null;
+    state.hasExplicitEvent = false;
+    return false;
+  }
+
+  if (normalizedLine.startsWith('id:')) {
+    const parsedId = normalizedLine.slice(3).trim();
+    state.eventId = parsedId || null;
     return false;
   }
 
   if (normalizedLine.startsWith('event:')) {
     state.eventName = normalizedLine.slice(6).trim();
+    state.hasExplicitEvent = true;
     return false;
   }
 
@@ -126,7 +153,9 @@ export const readSseEventStream = async (response, handlers = {}) => {
     const decoder = new TextDecoder('utf-8');
     const state = {
       eventName: 'message',
-      data: null
+      data: null,
+      eventId: null,
+      hasExplicitEvent: false
     };
     let buffer = '';
     let shouldStop = false;
@@ -150,7 +179,7 @@ export const readSseEventStream = async (response, handlers = {}) => {
     }
 
     if (!shouldStop && state.data !== null) {
-      await dispatchEvent(state.eventName, state.data, dispatchHandlers);
+      await dispatchEvent(state.eventName, state.data, state.eventId, state.hasExplicitEvent, dispatchHandlers);
     }
     if (protocolVersion >= 2 && !completed && !failed) {
       throw createStreamError({ code: 'CHAT_INCOMPLETE_STREAM', message: '连接已中断，回答尚未确认保存，请重试。' });
@@ -159,8 +188,4 @@ export const readSseEventStream = async (response, handlers = {}) => {
     try { await reader.cancel?.(); } catch { /* Preserve the original transport error. */ }
     reader.releaseLock?.();
   }
-};
-
-export default {
-  readSseEventStream
 };

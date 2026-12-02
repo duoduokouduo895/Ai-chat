@@ -6,9 +6,36 @@ import EmptyState from '@/components/common/EmptyState.vue'
 import LoadingBlock from '@/components/common/LoadingBlock.vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import { getKnowledgeDocumentList } from '@/api/knowledge'
-import { deleteAdminUser, getAdminUserConversations, getAdminUserKnowledgeBases, getAdminUsers } from '@/api/user'
+import {
+  createTeamUser,
+  deleteAdminUser,
+  getAdminUserConversations,
+  getAdminUserKnowledgeBases,
+  getAdminUsers,
+  updateUserRoles,
+} from '@/api/user'
 import { formatDateTime } from '@/utils/format'
 import { showSuccessMessage } from '@/utils/message'
+
+const ROLE_OPTIONS = [
+  { value: 'MEMBER', label: '成员 (MEMBER)' },
+  { value: 'MAINTAINER', label: '维护者 (MAINTAINER)' },
+  { value: 'ADMIN', label: '管理员 (ADMIN)' },
+]
+
+const createDialogVisible = ref(false)
+const createSubmitting = ref(false)
+const createForm = reactive({
+  username: '',
+  password: '',
+  email: '',
+  roles: ['MEMBER'],
+})
+
+const roleDialogVisible = ref(false)
+const roleSubmitting = ref(false)
+const roleTargetUser = ref(null)
+const selectedRoles = ref([])
 
 const loading = ref(false)
 const users = ref([])
@@ -126,6 +153,55 @@ async function openUserDetail(user) {
   }
 }
 
+function openCreateDialog() {
+  createForm.username = ''
+  createForm.password = ''
+  createForm.email = ''
+  createForm.roles = ['MEMBER']
+  createDialogVisible.value = true
+}
+
+async function handleCreateTeamUser() {
+  if (!createForm.username.trim() || !createForm.password.trim()) {
+    return
+  }
+  createSubmitting.value = true
+  try {
+    await createTeamUser({
+      username: createForm.username.trim(),
+      password: createForm.password,
+      email: createForm.email.trim() || undefined,
+      roles: createForm.roles,
+    })
+    showSuccessMessage('团队成员已开通')
+    createDialogVisible.value = false
+    await fetchUsers()
+  } finally {
+    createSubmitting.value = false
+  }
+}
+
+function openRoleDialog(user) {
+  roleTargetUser.value = user
+  selectedRoles.value = Array.isArray(user.roles) ? [...user.roles] : []
+  roleDialogVisible.value = true
+}
+
+async function handleSaveRoles() {
+  if (!roleTargetUser.value) {
+    return
+  }
+  roleSubmitting.value = true
+  try {
+    await updateUserRoles(roleTargetUser.value.userId, selectedRoles.value)
+    showSuccessMessage('成员角色已更新并即时生效')
+    roleDialogVisible.value = false
+    await fetchUsers()
+  } finally {
+    roleSubmitting.value = false
+  }
+}
+
 function handleDrawerClosed() {
   selectedUser.value = null
   userConversations.value = []
@@ -176,6 +252,7 @@ onMounted(() => {
         <div class="flex gap-3">
           <el-button type="primary" @click="handleSearch">查询</el-button>
           <el-button @click="handleReset">重置</el-button>
+          <el-button type="success" @click="openCreateDialog">开通成员</el-button>
         </div>
       </div>
     </div>
@@ -195,6 +272,7 @@ onMounted(() => {
             <tr>
               <th class="px-6 py-4">用户</th>
               <th class="px-6 py-4">类型</th>
+              <th class="px-6 py-4">团队角色</th>
               <th class="px-6 py-4">邮箱</th>
               <th class="px-6 py-4">创建时间</th>
               <th class="px-6 py-4">最后活跃</th>
@@ -217,6 +295,18 @@ onMounted(() => {
                   {{ item.isGuest ? '游客账号' : '注册用户' }}
                 </span>
               </td>
+              <td class="px-6 py-4">
+                <div class="flex flex-wrap gap-1.5">
+                  <span
+                    v-for="role in item.roles || []"
+                    :key="role"
+                    class="rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-bold text-indigo-700"
+                  >
+                    {{ role }}
+                  </span>
+                  <span v-if="!item.roles?.length" class="text-xs text-slate-400">未授权</span>
+                </div>
+              </td>
               <td class="px-6 py-4 text-sm text-slate-600">{{ item.email || '-' }}</td>
               <td class="px-6 py-4 text-sm text-slate-400">{{ formatDateTime(item.createdAt) }}</td>
               <td class="px-6 py-4 text-sm text-slate-400">
@@ -225,6 +315,7 @@ onMounted(() => {
               <td class="px-6 py-4">
                 <div class="flex items-center gap-3">
                   <el-button text type="primary" @click="openUserDetail(item)">查看详情</el-button>
+                  <el-button v-if="!item.isGuest" text type="primary" @click="openRoleDialog(item)">调整角色</el-button>
                   <el-button
                     v-if="!item.isGuest"
                     text
@@ -337,5 +428,45 @@ onMounted(() => {
         </template>
       </div>
     </el-drawer>
+
+    <el-dialog v-model="createDialogVisible" title="开通团队成员" width="460px">
+      <el-form label-position="top" @submit.prevent>
+        <el-form-item label="用户名" required>
+          <el-input v-model="createForm.username" placeholder="请输入成员用户名" />
+        </el-form-item>
+        <el-form-item label="初始密码" required>
+          <el-input v-model="createForm.password" type="password" show-password placeholder="至少6位字符" />
+        </el-form-item>
+        <el-form-item label="邮箱（可选）">
+          <el-input v-model="createForm.email" placeholder="member@example.com" />
+        </el-form-item>
+        <el-form-item label="初始角色（可兼任）">
+          <el-checkbox-group v-model="createForm.roles">
+            <el-checkbox v-for="option in ROLE_OPTIONS" :key="option.value" :value="option.value">
+              {{ option.label }}
+            </el-checkbox>
+          </el-checkbox-group>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="createDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="createSubmitting" @click="handleCreateTeamUser">确认开通</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="roleDialogVisible" title="调整团队角色" width="420px">
+      <p class="mb-4 text-sm text-slate-600">
+        成员：<strong>{{ roleTargetUser?.username }}</strong>（保存后下一次请求即刻生效）
+      </p>
+      <el-checkbox-group v-model="selectedRoles" class="flex flex-col gap-2">
+        <el-checkbox v-for="option in ROLE_OPTIONS" :key="option.value" :value="option.value">
+          {{ option.label }}
+        </el-checkbox>
+      </el-checkbox-group>
+      <template #footer>
+        <el-button @click="roleDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="roleSubmitting" @click="handleSaveRoles">保存角色</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>

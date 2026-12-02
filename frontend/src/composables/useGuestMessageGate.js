@@ -1,49 +1,50 @@
 import { useRouter } from 'vue-router';
-import { ElMessage } from 'element-plus/es/components/message/index';
-import { ElMessageBox } from 'element-plus/es/components/message-box/index';
+import { alertDialog, notify } from '@/services/feedback.mjs';
+import authSessionService, { getAuthReadyPromise } from '@/services/authSessionService.js';
 import {
-  clearSessionState,
   getGuestMessageCount,
   incrementGuestMessageCount,
-  isGuest
+  isGuest,
+  isLoggedIn
 } from '@/services/sessionStore.mjs';
 
 export function useGuestMessageGate() {
   const router = useRouter();
 
   const redirectToLogin = () => {
-    clearSessionState();
+    authSessionService.clearSession();
     router.push('/login').catch(() => {
       window.location.href = '/login';
     });
   };
 
-  const canSendMessage = (knowledgeBaseIds = []) => {
+  const canSendMessage = async (knowledgeBaseIds = []) => {
+    const ready = await getAuthReadyPromise();
+    if (!ready || !isLoggedIn()) return false;
+
     if (!isGuest()) {
       return true;
     }
 
     if (knowledgeBaseIds?.length > 0) {
-      ElMessage.warning('游客模式下无法使用知识库系统，请登录以继续使用。');
+      notify.warning('游客模式下无法使用知识库系统，请登录以继续使用。');
       return false;
     }
 
     const guestMessageCount = getGuestMessageCount();
     if (guestMessageCount >= 2) {
-      ElMessageBox.alert('体验次数已用尽，请创建账户或登录后继续使用。', '游客体验已结束', {
-        confirmButtonText: '前往登录',
-        type: 'warning',
-        showClose: false,
-        closeOnClickModal: false,
-        closeOnPressEscape: false,
-        callback: redirectToLogin
-      });
+      alertDialog({
+        title: '游客体验已结束',
+        message: '体验次数已用尽，请创建账户或登录后继续使用。',
+        confirmText: '前往登录',
+        dismissible: false
+      }).then(redirectToLogin);
       return false;
     }
 
     const nextCount = incrementGuestMessageCount();
     if (nextCount < 2) {
-      ElMessage.info(`游客模式还可以发送 ${2 - nextCount} 条消息。`);
+      notify.info(`游客模式还可以发送 ${2 - nextCount} 条消息。`);
     }
     return true;
   };

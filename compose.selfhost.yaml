@@ -1,0 +1,196 @@
+# Standalone single-host self-hosted deployment for Team Knowledge Base & Ticket Collaboration Tool.
+# Does NOT depend on external cloud networks (middleware-net / aidiag-telemetry) or Aliyun OSS.
+#
+# Quick start:
+#   cp .env.selfhost.example .env.selfhost
+#   # Edit .env.selfhost with strong secrets, initial admin credentials, and LLM API settings
+#   docker compose -f compose.selfhost.yaml --env-file .env.selfhost up -d --build
+
+services:
+  mysql:
+    image: ${MYSQL_IMAGE:-mysql:8.4}
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env.selfhost}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-ai_chat}
+      MYSQL_USER: ${MYSQL_USER:-aichat}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in .env.selfhost}
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_0900_ai_ci
+    volumes:
+      - mysql_data:/var/lib/mysql
+    networks:
+      - selfhost-net
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u$$MYSQL_USER -p$$MYSQL_PASSWORD --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  redis:
+    image: ${REDIS_IMAGE:-redis:7-alpine}
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env.selfhost}"]
+    volumes:
+      - redis_data:/data
+    networks:
+      - selfhost-net
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env.selfhost}
+
+  rabbitmq:
+    image: ${RABBITMQ_IMAGE:-rabbitmq:3.13-alpine}
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USERNAME:-aichat}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD in .env.selfhost}
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    networks:
+      - selfhost-net
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+
+  elasticsearch:
+    image: ${ELASTICSEARCH_IMAGE:-elasticsearch:8.17.0}
+    restart: unless-stopped
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      xpack.security.http.ssl.enabled: "false"
+      ES_JAVA_OPTS: ${ES_JAVA_OPTS:--Xms512m -Xmx512m}
+    volumes:
+      - es_data:/usr/share/elasticsearch/data
+    networks:
+      - selfhost-net
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:9200/_cluster/health | grep -qE '\"status\":\"(green|yellow)\"'"]
+      interval: 15s
+      timeout: 10s
+      retries: 15
+      start_period: 30s
+
+  backend:
+    build:
+      context: .
+      dockerfile: ${BACKEND_DOCKERFILE:-Dockerfile}
+    restart: unless-stopped
+    init: true
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      elasticsearch:
+        condition: service_healthy
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+      SPRING_PROFILES_ACTIVE: prod
+      SERVER_SHUTDOWN: graceful
+      SPRING_LIFECYCLE_TIMEOUT_PER_SHUTDOWN_PHASE: 20s
+      MANAGEMENT_SERVER_PORT: 9091
+
+      # Disable cloud OTel collector & AIDiag integration in standalone self-hosted mode
+      OTEL_SDK_DISABLED: "true"
+      OTEL_TRACES_EXPORTER: none
+      OTEL_METRICS_EXPORTER: none
+      OTEL_LOGS_EXPORTER: none
+      AIDIAG_INTEGRATION_ENABLED: "false"
+
+      # Self-hosted onboarding & bootstrap admin (idempotent on first boot)
+      APP_AUTH_SELF_HOSTED_MODE: "${APP_AUTH_SELF_HOSTED_MODE:-true}"
+      APP_AUTH_BOOTSTRAP_ADMIN_USERNAME: "${APP_AUTH_BOOTSTRAP_ADMIN_USERNAME:-}"
+      APP_AUTH_BOOTSTRAP_ADMIN_PASSWORD: "${APP_AUTH_BOOTSTRAP_ADMIN_PASSWORD:-}"
+      APP_AUTH_BOOTSTRAP_ADMIN_EMAIL: "${APP_AUTH_BOOTSTRAP_ADMIN_EMAIL:-admin@local.team}"
+
+      # Local persistent volume storage (zero Aliyun OSS dependency)
+      APP_STORAGE_TYPE: local
+      APP_STORAGE_LOCAL_ROOT: /var/lib/ai-chat/storage
+
+      # Database / Redis / RabbitMQ / Elasticsearch
+      SPRING_R2DBC_HOST: mysql
+      SPRING_R2DBC_PORT: 3306
+      SPRING_R2DBC_DATABASE: ${MYSQL_DATABASE:-ai_chat}
+      SPRING_R2DBC_USERNAME: ${MYSQL_USER:-aichat}
+      SPRING_R2DBC_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in .env.selfhost}
+      APP_FLYWAY_ENABLED: "true"
+
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_DATA_REDIS_PORT: 6379
+      SPRING_DATA_REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env.selfhost}
+
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_RABBITMQ_PORT: 5672
+      SPRING_RABBITMQ_USERNAME: ${RABBITMQ_USERNAME:-aichat}
+      SPRING_RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD in .env.selfhost}
+
+      SPRING_ELASTICSEARCH_URIS: http://elasticsearch:9200
+      ELASTICSEARCH_SYNC_ENABLED: "true"
+      AICHAT_REQUIRE_ELASTICSEARCH_AUTH: "false"
+
+      # Security & CORS
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET (at least 32 chars) in .env.selfhost}
+      JWT_EXPIRATION: ${JWT_EXPIRATION:-86400000}
+      JWT_HEADER: Authorization
+      JWT_PREFIX: "Bearer "
+      APP_SECURITY_CORS_ALLOWED_ORIGINS: ${APP_SECURITY_CORS_ALLOWED_ORIGINS:-http://localhost:8088,http://localhost:8089,http://127.0.0.1:8088,http://127.0.0.1:8089}
+
+      # OpenAI-compatible LLM & Embedding catalog (via SPRING_APPLICATION_JSON for exact Map key binding)
+      SPRING_APPLICATION_JSON: >-
+        {"langchain4j.open-ai":{"base-url":"${LLM_BASE_URL:?Set LLM_BASE_URL in .env.selfhost}","api-key":"${LLM_API_KEY:?Set LLM_API_KEY in .env.selfhost}","default-chat-model":"chat","default-embedding-model":"embedding","reliability":{"warmup-enabled":false},"models":{"chat":{"type":"CHAT","enabled":true,"provider-model-name":"${LLM_CHAT_MODEL:?Set LLM_CHAT_MODEL in .env.selfhost}","temperature":${LLM_CHAT_TEMPERATURE:-0.3},"max-tokens":${LLM_CHAT_MAX_TOKENS:-2048}},"embedding":{"type":"EMBEDDING","enabled":true,"provider-model-name":"${LLM_EMBEDDING_MODEL:?Set LLM_EMBEDDING_MODEL in .env.selfhost}","dimension":${LLM_EMBEDDING_DIMENSION:-1536},"version":"${LLM_EMBEDDING_VERSION:-v1}","base-url":"${LLM_EMBEDDING_BASE_URL:-}","api-key":"${LLM_EMBEDDING_API_KEY:-}"}}}}
+
+      KNOWLEDGE_BASE_EMBEDDING_DEFAULT_MODEL: embedding
+      AICHAT_OBSERVABILITY_OPS_LOG_FILE: /var/log/ai-chat/operations.jsonl
+    volumes:
+      - storage_data:/var/lib/ai-chat/storage
+      - backend_logs:/var/log/ai-chat
+    networks:
+      - selfhost-net
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://localhost:9091/actuator/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+    security_opt:
+      - no-new-privileges:true
+
+  web:
+    build:
+      context: .
+      dockerfile: deploy/selfhost/Dockerfile.web
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "${SELFHOST_BIND_ADDR:-127.0.0.1}:${SELFHOST_WEB_PORT:-8088}:8088"
+      - "${SELFHOST_BIND_ADDR:-127.0.0.1}:${SELFHOST_ADMIN_PORT:-8089}:8089"
+    networks:
+      - selfhost-net
+
+networks:
+  selfhost-net:
+    driver: bridge
+
+volumes:
+  mysql_data:
+  redis_data:
+  rabbitmq_data:
+  es_data:
+  storage_data:
+  backend_logs:

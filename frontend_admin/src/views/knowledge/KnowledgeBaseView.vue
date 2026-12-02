@@ -5,8 +5,15 @@ import { onMounted, reactive, ref } from 'vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import LoadingBlock from '@/components/common/LoadingBlock.vue'
 import PageHeader from '@/components/common/PageHeader.vue'
-import { getAdminKnowledgeBasePage } from '@/api/knowledge'
+import { getAdminKnowledgeBasePage, updateKnowledgeBaseVisibility } from '@/api/knowledge'
 import { formatDateTime } from '@/utils/format'
+import { showSuccessMessage } from '@/utils/message'
+
+const VISIBILITY_OPTIONS = [
+  { value: 'TEAM_ALL', label: '团队手册（全员可见）' },
+  { value: 'MAINTAINER_ONLY', label: '内部笔记（仅维护者）' },
+  { value: 'PRIVATE', label: '私有（仅创建者）' },
+]
 
 const loading = ref(false)
 const knowledgeBases = ref([])
@@ -51,6 +58,17 @@ function handleReset() {
   filters.keyword = ''
   filters.page = 1
   fetchKnowledgeBases()
+}
+
+async function handleVisibilityChange(item, nextScope) {
+  await updateKnowledgeBaseVisibility(item.id, {
+    name: item.name,
+    description: item.description,
+    visibilityScope: nextScope,
+  })
+  item.visibilityScope = nextScope
+  item.isPublic = nextScope === 'TEAM_ALL'
+  showSuccessMessage('知识库可见范围已更新')
 }
 
 onMounted(() => {
@@ -114,6 +132,7 @@ onMounted(() => {
           <thead class="bg-slate-50 text-xs font-bold uppercase tracking-wider text-slate-500">
             <tr>
               <th class="px-6 py-4">名称</th>
+              <th class="px-6 py-4">可见范围</th>
               <th class="px-6 py-4">状态</th>
               <th class="px-6 py-4">文档数</th>
               <th class="px-6 py-4">Embedding Model</th>
@@ -127,6 +146,21 @@ onMounted(() => {
                   <p class="text-sm font-semibold text-slate-900">{{ item.name }}</p>
                   <p class="mt-1 text-xs text-slate-500">{{ item.description || '暂无描述' }}</p>
                 </div>
+              </td>
+              <td class="px-6 py-4">
+                <el-select
+                  :model-value="item.visibilityScope || (item.isPublic ? 'TEAM_ALL' : 'PRIVATE')"
+                  size="small"
+                  style="width: 175px"
+                  @change="(val) => handleVisibilityChange(item, val)"
+                >
+                  <el-option
+                    v-for="opt in VISIBILITY_OPTIONS"
+                    :key="opt.value"
+                    :value="opt.value"
+                    :label="opt.label"
+                  />
+                </el-select>
               </td>
               <td class="px-6 py-4">
                 <span

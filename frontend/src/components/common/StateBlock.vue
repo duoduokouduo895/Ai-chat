@@ -96,13 +96,15 @@ const icon = computed(() => {
 
 .state-action {
   background: var(--primary-color);
-  border: none;
-  border-radius: var(--border-radius-md);
-  color: var(--text-white);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  color: var(--text-on-accent);
   cursor: pointer;
-  font-size: var(--font-size-sm);
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  height: 30px;
   margin-top: var(--spacing-md);
-  padding: var(--spacing-sm) var(--spacing-lg);
+  padding: 0 12px;
 }
 
 .state-action:hover {

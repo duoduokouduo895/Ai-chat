@@ -1,108 +1,214 @@
 <template>
-  <section class="chat-panel">
-    <header class="chat-toolbar" data-intro="frame">
-      <div data-intro="title" :data-intro-text="conversationTitle">
-        <span class="toolbar-eyebrow"><DecryptText text="Chat" /></span>
-        <strong><DecryptText :text="conversationTitle" /></strong>
-      </div>
-      <button class="new-chat-action" type="button" @click="$emit('new-conversation')">
-        <span aria-hidden="true">+</span>
-        新建对话
-      </button>
-    </header>
-
-    <div v-if="isEmptyConversation" class="empty-chat">
-      <div class="empty-chat-content">
-        <span class="brand-wordmark" aria-hidden="true">dduo</span>
-        <h1 data-intro="title" data-intro-text="Dduo AI-Chat"><DecryptText text="Dduo AI-Chat" /></h1>
-        <p data-intro="title" data-intro-text="选择模型，开始一段新的对话。"><DecryptText text="选择模型，开始一段新的对话。" /></p>
-        <ChatInput
-          v-model:message="inputMessage"
-          v-model:selected-model="selectedModel"
-          v-model:selected-knowledge-base-ids="selectedKnowledgeBaseIds"
-          :available-models="availableModels"
-          :is-loading="isLoading"
-          immersive
-          @send="handleSendMessage"
-          @clear="$emit('clear-context')"
-          @mode-change="chatMode = $event"
-          @stop="$emit('stop-generation')"
-        />
-        <button class="intro-replay" type="button" @click="$emit('replay-intro')">重播开场 <span aria-hidden="true">↗</span></button>
-      </div>
-    </div>
-
-    <template v-else>
-      <div ref="messageContainer" class="chat-messages custom-scroll">
-        <div class="message-column">
-          <div v-if="isLoadingConversation" class="conversation-loading" role="status" aria-live="polite">
-            <span class="conversation-loading-spinner"></span>
-            <span>加载对话中</span>
+  <section class="chat-workspace">
+    <div class="chat-panel" :class="{ 'is-empty': isEmptyConversation }">
+      <header class="chat-toolbar" data-intro="frame">
+        <div class="toolbar-left" data-intro="title" :data-intro-text="headerTitle">
+          <strong class="toolbar-title"><DecryptText :text="headerTitle" /></strong>
+          <div v-if="scopeSummary.length" class="toolbar-scopes">
+            <span
+              v-for="item in scopeSummary"
+              :key="item.scope"
+              class="scope-pill"
+              :class="item.pillClass"
+            >
+              {{ item.label }} ×{{ item.count }}
+            </span>
           </div>
-          <StateBlock
-            v-else-if="loadError"
-            type="error"
-            title="对话加载失败"
-            :message="loadError"
-            action-text="开始新对话"
-            @action="$emit('new-conversation')"
-          />
-          <template v-else>
-            <div v-for="message in messages" :key="message.id" class="message-wrapper" :class="message.sender">
-              <SystemMessage v-if="message.type === 'system'" :message="message.text" />
-              <ChatMessage v-else :message="message" />
-            </div>
-          </template>
+        </div>
+        <div class="toolbar-right">
+          <button
+            v-if="activeSources.length > 0"
+            type="button"
+            class="btn-base btn-outline btn-sm"
+            :class="{ 'is-active-toggle': evidenceOpen }"
+            @click="evidenceOpen = !evidenceOpen"
+          >
+            <app-icon icon="file-lines" aria-hidden="true" />
+            <span>引用</span>
+            <span class="mono-num">{{ activeSources.length }}</span>
+          </button>
+          <button class="btn-base btn-outline btn-sm" type="button" @click="$emit('new-conversation')">
+            <app-icon icon="plus" aria-hidden="true" />
+            <span>新建</span>
+          </button>
+        </div>
+      </header>
+
+      <div v-if="isEmptyConversation" class="empty-chat">
+        <div class="empty-chat-content">
+          <h1 class="empty-brand mono-num" data-intro="title" data-intro-text="TeamKB">
+            <DecryptText text="TeamKB" />
+          </h1>
+          <p data-intro="title" data-intro-text="知识库问答与工单协作">
+            <DecryptText text="知识库问答与工单协作" />
+          </p>
         </div>
       </div>
 
-      <footer class="chat-composer-area" data-intro="divider">
-        <ChatInput
-          v-model:message="inputMessage"
-          v-model:selected-model="selectedModel"
-          v-model:selected-knowledge-base-ids="selectedKnowledgeBaseIds"
-          :available-models="availableModels"
-          :is-loading="isLoading"
-          @send="handleSendMessage"
-          @clear="$emit('clear-context')"
-          @mode-change="chatMode = $event"
-          @stop="$emit('stop-generation')"
-        />
+      <div v-show="!isEmptyConversation" class="chat-scroll-area">
+        <div ref="messageContainer" class="chat-messages custom-scroll" @scroll.passive="handleScroll"
+          @wheel.passive="cancelAutoScroll" @touchstart.passive="cancelAutoScroll">
+          <div class="message-column">
+            <div v-if="isLoadingConversation" class="conversation-loading" role="status" aria-live="polite">
+              <span class="conversation-loading-spinner"></span>
+              <span>加载中…</span>
+            </div>
+            <StateBlock
+              v-else-if="loadError"
+              type="error"
+              title="加载失败"
+              :message="loadError"
+              action-text="新建对话"
+              @action="$emit('new-conversation')"
+            />
+            <template v-else>
+              <div
+                v-for="message in messages"
+                :key="message.id"
+                class="message-wrapper"
+                :class="[message.sender, { 'is-entering': !settledMessageIds.has(message.id) }]"
+              >
+                <SystemMessage v-if="message.type === 'system'" :message="message.text" />
+                <ChatMessage
+                  v-else
+                  :message="message"
+                  :allow-ticket-creation="allowTicketCreation"
+                  @create-ticket="$emit('create-ticket-from-message', $event)"
+                  @inspect-source="handleInspectSource"
+                />
+              </div>
+            </template>
+          </div>
+        </div>
+
+        <Transition name="jump-latest">
+          <button v-if="!stickToBottom" class="jump-latest" type="button" @click="jumpToLatest">
+            <span aria-hidden="true">↓</span>
+            {{ hasUnseenContent ? '新回复' : '回到底部' }}
+          </button>
+        </Transition>
+      </div>
+
+      <footer class="chat-composer-area" :class="{ 'is-empty': isEmptyConversation }" data-intro="divider">
+        <div class="composer-container">
+          <ChatInput
+            v-model:message="inputMessage"
+            v-model:selected-model="selectedModel"
+            v-model:selected-knowledge-base-ids="selectedKnowledgeBaseIds"
+            v-model:agent-mode="agentMode"
+            :available-models="availableModels"
+            :is-loading="isLoading || isSending"
+            :immersive="isEmptyConversation"
+            @send="handleSendMessage"
+            @clear="$emit('clear-context')"
+            @mode-change="chatMode = $event"
+            @selection-meta="selectedKbMeta = $event"
+            @stop="$emit('stop-generation')"
+          />
+          <button v-if="isEmptyConversation" class="intro-replay" type="button" @click="$emit('replay-intro')">
+            重播开场 <span class="mono-num" aria-hidden="true">↗</span>
+          </button>
+        </div>
       </footer>
-    </template>
+    </div>
+
+    <ChatEvidencePane
+      :visible="evidenceOpen"
+      :sources="activeSources"
+      :selected-source-index="selectedSourceIndex"
+      :inspect-token="inspectToken"
+      @select-source="selectedSourceIndex = $event"
+      @close="evidenceOpen = false"
+    />
   </section>
 </template>
 
 <script setup>
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useGuestMessageGate } from '@/composables/useGuestMessageGate.js';
 import ChatInput from './ChatInput.vue';
 import ChatMessage from './ChatMessage.vue';
+import ChatEvidencePane from './ChatEvidencePane.vue';
 import SystemMessage from './SystemMessage.vue';
 import StateBlock from '../common/StateBlock.vue';
 import DecryptText from '../intro/DecryptText.vue';
+import { prewarmMarkdownRenderer } from '@/utils/loadMarkdownRenderer.js';
 
 const props = defineProps({
   messages: { type: Array, required: true },
   availableModels: { type: Array, default: () => [] },
   conversationId: { type: [String, Number], default: null },
+  conversationTitle: { type: String, default: '' },
   isLoading: { type: Boolean, default: false },
   isLoadingConversation: { type: Boolean, default: false },
-  loadError: { type: String, default: '' }
+  loadError: { type: String, default: '' },
+  allowTicketCreation: { type: Boolean, default: false }
 });
 
-const emit = defineEmits(['send-message', 'new-conversation', 'clear-context', 'stop-generation', 'replay-intro']);
+const emit = defineEmits(['send-message', 'new-conversation', 'clear-context', 'stop-generation', 'replay-intro', 'create-ticket-from-message']);
 
 const { canSendMessage } = useGuestMessageGate();
 const messageContainer = ref(null);
 const inputMessage = ref('');
 const selectedModel = ref('chat-fast');
 const selectedKnowledgeBaseIds = ref([]);
+const selectedKbMeta = ref([]);
+const agentMode = ref(false);
 const chatMode = ref('normal');
 let scrollFrame = 0;
 
+// 右侧常驻引用与原文面板状态
+const evidenceOpen = ref(false);
+const inspectedSources = ref([]);
+const selectedSourceIndex = ref(null);
+const inspectToken = ref(0);
+
+const latestTurnSources = computed(() => {
+  for (let i = props.messages.length - 1; i >= 0; i -= 1) {
+    const srcs = props.messages[i]?.retrieval?.sources;
+    if (Array.isArray(srcs) && srcs.length > 0) return srcs;
+  }
+  return [];
+});
+
+const activeSources = computed(() => (
+  inspectedSources.value.length > 0 ? inspectedSources.value : latestTurnSources.value
+));
+
+const handleInspectSource = ({ sources, index }) => {
+  inspectedSources.value = Array.isArray(sources) ? sources : [];
+  selectedSourceIndex.value = index || 1;
+  inspectToken.value += 1;
+  evidenceOpen.value = true;
+};
+
+watch(() => props.conversationId, () => {
+  inspectedSources.value = [];
+  selectedSourceIndex.value = null;
+  inspectToken.value += 1;
+  evidenceOpen.value = false;
+});
+
 const isEmptyConversation = computed(() => !props.isLoadingConversation && !props.loadError && props.messages.length === 0);
-const conversationTitle = computed(() => chatMode.value === 'rag' ? '知识库问答' : '新的对话');
+
+const headerTitle = computed(() => {
+  if (props.conversationTitle) return props.conversationTitle;
+  if (agentMode.value) return 'Agent 问答';
+  if (chatMode.value === 'rag') return '知识库问答';
+  return '问答';
+});
+
+const scopeSummary = computed(() => {
+  const counts = { TEAM_ALL: 0, MAINTAINER_ONLY: 0, PRIVATE: 0 };
+  for (const kb of selectedKbMeta.value) {
+    if (counts[kb.visibilityScope] !== undefined) counts[kb.visibilityScope] += 1;
+  }
+  const list = [];
+  if (counts.TEAM_ALL) list.push({ scope: 'TEAM_ALL', label: '团队手册', pillClass: 'scope-team', count: counts.TEAM_ALL });
+  if (counts.MAINTAINER_ONLY) list.push({ scope: 'MAINTAINER_ONLY', label: '内部笔记', pillClass: 'scope-internal', count: counts.MAINTAINER_ONLY });
+  if (counts.PRIVATE) list.push({ scope: 'PRIVATE', label: '个人私有', pillClass: 'scope-private', count: counts.PRIVATE });
+  return list;
+});
 
 watch(() => props.availableModels, (models) => {
   if (!models.length) return;
@@ -111,29 +217,52 @@ watch(() => props.availableModels, (models) => {
   }
 }, { immediate: true });
 
-const handleSendMessage = (message, model, knowledgeBaseIds) => {
-  if (!canSendMessage(knowledgeBaseIds)) {
-    return;
-  }
+const isSending = ref(false);
 
-  emit('send-message', {
-    message,
-    model,
-    conversationId: props.conversationId,
-    ...(knowledgeBaseIds?.length > 0 ? {
-      knowledgeBaseIds,
-      maxRetrievedDocs: 5,
-      minSimilarity: 0.3
-    } : {})
-  });
-  inputMessage.value = '';
+const handleSendMessage = async (message, model, knowledgeBaseIds, isAgentMode = false) => {
+  if (isSending.value) return;
+  isSending.value = true;
+  try {
+    const allowed = await canSendMessage(knowledgeBaseIds);
+    if (!allowed) return;
+
+    emit('send-message', {
+      message,
+      model,
+      conversationId: props.conversationId,
+      agentMode: Boolean(isAgentMode),
+      ...(knowledgeBaseIds?.length > 0 ? {
+        knowledgeBaseIds,
+        maxRetrievedDocs: 5,
+        minSimilarity: 0.3
+      } : {})
+    });
+    inputMessage.value = '';
+  } finally {
+    isSending.value = false;
+  }
 };
 
-const scrollToBottom = () => {
+const STICK_THRESHOLD = 64;
+const stickToBottom = ref(true);
+const hasUnseenContent = ref(false);
+let smoothScrolling = false;
+
+const distanceFromBottom = (el) => el.scrollHeight - el.scrollTop - el.clientHeight;
+
+const scrollToBottom = ({ force = false } = {}) => {
+  if (force) {
+    stickToBottom.value = true;
+    hasUnseenContent.value = false;
+  }
+  if (!stickToBottom.value) {
+    hasUnseenContent.value = true;
+    return;
+  }
   nextTick(() => {
     if (scrollFrame) cancelAnimationFrame(scrollFrame);
     scrollFrame = requestAnimationFrame(() => {
-      if (messageContainer.value) {
+      if (messageContainer.value && !smoothScrolling) {
         messageContainer.value.scrollTop = messageContainer.value.scrollHeight;
       }
       scrollFrame = 0;
@@ -141,7 +270,64 @@ const scrollToBottom = () => {
   });
 };
 
-watch(() => props.messages, scrollToBottom, { deep: true });
+const handleScroll = () => {
+  const el = messageContainer.value;
+  if (!el) return;
+  const nearBottom = distanceFromBottom(el) <= STICK_THRESHOLD;
+  if (smoothScrolling) {
+    if (nearBottom) smoothScrolling = false;
+    return;
+  }
+  stickToBottom.value = nearBottom;
+  if (nearBottom) hasUnseenContent.value = false;
+};
+
+const cancelAutoScroll = () => {
+  smoothScrolling = false;
+};
+
+const jumpToLatest = () => {
+  const el = messageContainer.value;
+  if (!el) return;
+  stickToBottom.value = true;
+  hasUnseenContent.value = false;
+  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  smoothScrolling = !reduceMotion;
+  el.scrollTo({ top: el.scrollHeight, behavior: reduceMotion ? 'auto' : 'smooth' });
+};
+
+let previousLength = props.messages.length;
+const settledMessageIds = new Set(props.messages.map((message) => message.id));
+
+watch(
+  () => {
+    const msgs = props.messages;
+    const last = msgs[msgs.length - 1];
+    return [
+      msgs,
+      msgs.length,
+      last?.id,
+      last?.text,
+      last?.status,
+      last?.completed,
+      last?.retrieval
+    ];
+  },
+  ([messages], [previous]) => {
+    const replaced = messages !== previous;
+    if (replaced) {
+      settledMessageIds.clear();
+      messages.forEach((message) => settledMessageIds.add(message.id));
+    }
+    const userJustSent = messages.slice(previousLength).some((message) => message.sender === 'user');
+    previousLength = messages.length;
+    scrollToBottom({ force: replaced || userJustSent });
+  }
+);
+
+watch(() => [props.conversationId, props.isLoadingConversation], () => scrollToBottom({ force: true }));
+
+onMounted(prewarmMarkdownRenderer);
 
 onBeforeUnmount(() => {
   if (scrollFrame) cancelAnimationFrame(scrollFrame);
@@ -149,22 +335,13 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.intro-replay {
-  display: block;
-  margin: 14px auto 0;
-  padding: 8px 12px;
-  min-height: 44px;
-  color: var(--text-muted);
-  background: transparent;
-  border: 1px solid transparent;
-  border-radius: 4px;
-  font: 12px var(--font-family);
-  cursor: pointer;
+.chat-workspace {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  position: relative;
 }
-.intro-replay span { margin-left: 6px; }
-.intro-replay:hover { color: var(--text-primary); }
-.intro-replay:focus-visible { outline: 2px solid var(--text-primary); outline-offset: 2px; }
-@media (prefers-reduced-motion: reduce) { .intro-replay { display: none; } }
 
 .chat-panel {
   background: var(--canvas);
@@ -172,77 +349,70 @@ onBeforeUnmount(() => {
   flex: 1;
   flex-direction: column;
   min-height: 0;
+  min-width: 0;
 }
 
 .chat-toolbar {
   align-items: center;
+  background: var(--canvas);
   border-bottom: 1px solid var(--border-subtle);
   display: flex;
+  flex: 0 0 var(--header-height);
+  gap: 12px;
+  height: var(--header-height);
   justify-content: space-between;
-  min-height: 58px;
-  padding: 8px 18px;
+  padding: 0 16px;
 }
 
-.toolbar-eyebrow {
-  color: var(--text-muted);
-  display: block;
-  font-size: var(--font-size-xs);
-  letter-spacing: 0.12em;
-  margin-bottom: 2px;
-  text-transform: uppercase;
+.toolbar-left,
+.toolbar-right {
+  align-items: center;
+  display: flex;
+  gap: 8px;
+  min-width: 0;
 }
 
-.chat-toolbar strong {
-  font-size: var(--font-size-sm);
+.toolbar-title {
+  color: var(--text-strong);
+  font-size: 14px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.new-chat-action {
-  background: transparent;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--border-radius-md);
-  color: var(--text-secondary);
-  cursor: pointer;
-  font: inherit;
-  font-size: var(--font-size-sm);
-  min-height: 38px;
-  padding: 0 12px;
+.toolbar-scopes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
 }
 
-.new-chat-action:hover {
-  background: var(--surface-2);
-  color: var(--text-primary);
+.is-active-toggle {
+  background: var(--surface-4);
+  border-color: var(--border-strong);
 }
 
 .empty-chat {
   align-items: flex-start;
   display: flex;
-  flex: 1;
+  flex: 0 0 auto;
   justify-content: center;
-  overflow-y: auto;
-  padding: 36px 20px 12vh;
+  margin-top: auto;
+  padding: 28px 20px 0;
 }
 
 .empty-chat-content {
-  margin-bottom: auto;
-  margin-top: auto;
-  max-width: 780px;
+  margin: 0 auto;
+  max-width: var(--chat-column-width);
   text-align: center;
   width: 100%;
 }
 
-.brand-wordmark {
-  color: var(--text-primary);
-  display: block;
-  font-family: var(--font-mono);
-  font-size: 28px;
+.empty-brand {
+  color: var(--text-strong);
+  font-size: 26px;
   font-weight: 700;
-  letter-spacing: 0.12em;
-  margin-bottom: 12px;
-}
-
-.empty-chat h1 {
-  font-size: 30px;
-  letter-spacing: -0.03em;
+  letter-spacing: 0.06em;
   margin: 0;
 }
 
@@ -252,16 +422,81 @@ onBeforeUnmount(() => {
   margin: 8px 0 22px;
 }
 
+.intro-replay {
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-xs);
+  color: var(--text-muted);
+  cursor: pointer;
+  display: block;
+  font: 12px var(--font-family);
+  margin: 12px auto 0;
+  min-height: 32px;
+  padding: 4px 10px;
+  transition: color var(--transition-fast);
+}
+
+.intro-replay:hover {
+  color: var(--text-strong);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .intro-replay { display: none; }
+}
+
+.chat-scroll-area {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  position: relative;
+}
+
+.jump-latest {
+  align-items: center;
+  background: var(--surface-2);
+  border: 1px solid var(--border-default);
+  border-radius: var(--border-radius-full);
+  bottom: 14px;
+  box-shadow: var(--shadow-md);
+  color: var(--text-strong);
+  cursor: pointer;
+  display: inline-flex;
+  font: inherit;
+  font-size: var(--font-size-xs);
+  gap: 5px;
+  height: 30px;
+  left: 50%;
+  padding: 0 12px;
+  position: absolute;
+  transform: translateX(-50%);
+}
+
+.jump-latest:hover {
+  background: var(--surface-3);
+}
+
+.jump-latest-enter-active,
+.jump-latest-leave-active {
+  transition: opacity 150ms ease, transform 180ms cubic-bezier(0.25, 1, 0.5, 1);
+}
+
+.jump-latest-enter-from,
+.jump-latest-leave-to {
+  opacity: 0;
+  transform: translate(-50%, 6px);
+}
+
 .chat-messages {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 24px 18px;
+  padding: 22px 20px;
 }
 
 .message-column {
   display: grid;
-  gap: 16px;
+  gap: 18px;
   margin: 0 auto;
   max-width: var(--chat-column-width);
 }
@@ -272,6 +507,17 @@ onBeforeUnmount(() => {
 
 .message-wrapper.user {
   justify-content: flex-end;
+}
+
+.message-wrapper.is-entering {
+  animation: message-in 200ms cubic-bezier(0.25, 1, 0.5, 1) both;
+}
+
+@keyframes message-in {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
 }
 
 .conversation-loading {
@@ -285,16 +531,28 @@ onBeforeUnmount(() => {
 
 .conversation-loading-spinner {
   animation: spin 0.8s linear infinite;
-  border: 2px solid var(--border-subtle);
+  border: 2px solid var(--border-default);
   border-radius: 50%;
   border-top-color: var(--text-primary);
-  height: 16px;
-  width: 16px;
+  height: 15px;
+  width: 15px;
 }
 
 .chat-composer-area {
   border-top: 1px solid var(--border-subtle);
-  padding: 14px 18px 18px;
+  padding: 12px 20px 16px;
+}
+
+.chat-composer-area.is-empty {
+  border-top: 0;
+  margin-bottom: auto;
+  padding: 0 20px 8vh;
+}
+
+.composer-container {
+  margin: 0 auto;
+  max-width: var(--chat-column-width);
+  width: 100%;
 }
 
 @keyframes spin {
@@ -307,41 +565,19 @@ onBeforeUnmount(() => {
   }
 
   .empty-chat {
-    padding: 24px 12px 8vh;
-  }
-
-  .empty-chat h1 {
-    font-size: 26px;
+    padding: 20px 12px 0;
   }
 
   .chat-messages {
-    padding: 16px 12px;
+    padding: 14px 12px;
   }
 
   .chat-composer-area {
     padding: 10px;
   }
-}
 
-@media (max-height: 560px) {
-  .empty-chat {
-    padding: 12px 20px 16px;
-  }
-  .brand-wordmark {
-    font-size: 22px;
-    margin-bottom: 6px;
-  }
-  .empty-chat p {
-    margin: 6px 0 12px;
-  }
-  .intro-replay {
-    margin-top: 8px;
-  }
-}
-
-@media (max-width: 768px) and (max-height: 560px) {
-  .empty-chat {
-    padding: 8px 12px 12px;
+  .chat-composer-area.is-empty {
+    padding: 0 12px 4vh;
   }
 }
 </style>

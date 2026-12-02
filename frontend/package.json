@@ -1,26 +1,21 @@
 {
-  "name": "dduo-ai-chat-frontend",
+  "name": "ai-chat-frontend",
   "version": "1.0.0",
-  "private": true,
-  "type": "module",
-  "description": "Dduo AI-Chat user workspace",
+  "description": "AI-chat user web application (Vue 3, SSE streaming, Hybrid RAG)",
+  "main": "index.js",
   "scripts": {
     "dev": "vite",
     "build": "vite build && node tests/productionBundle.test.mjs",
     "serve": "vite preview",
     "test": "npm run test:unit",
-    "test:unit": "node tests/searchHighlight.test.mjs && node tests/sessionStore.test.mjs && node tests/sseEventStream.test.mjs && node tests/chatStreamController.test.mjs && node tests/introModel.test.mjs && node tests/introEngine.test.mjs",
+    "test:unit": "node tests/searchHighlight.test.mjs && node tests/sessionStore.test.mjs && node tests/sseEventStream.test.mjs && node tests/chatStreamController.test.mjs && node tests/introModel.test.mjs && node tests/introEngine.test.mjs && node tests/startup.test.mjs && node tests/markdownBlocks.test.mjs && node tests/feedback.test.mjs && node tests/httpClient.test.mjs && node tests/knowledgeDisplay.test.mjs",
     "test:security": "node tests/searchHighlight.test.mjs"
   },
   "dependencies": {
-    "@fortawesome/fontawesome-svg-core": "^6.5.2",
-    "@fortawesome/free-solid-svg-icons": "^6.5.2",
-    "@fortawesome/vue-fontawesome": "^3.0.8",
-    "axios": "^1.16.1",
     "dompurify": "^3.4.7",
-    "element-plus": "^2.14.1",
     "highlight.js": "^11.11.1",
     "marked": "^16.2.1",
+    "marked-highlight": "^2.2.4",
     "vue": "^3.5.13",
     "vue-router": "^4.4.0"
   },
@@ -30,5 +25,6 @@
     "vite": "^8.0.14",
     "vite-plugin-compression": "^0.5.1"
   },
-  "license": "UNLICENSED"
+  "author": "AI-chat",
+  "license": "MIT"
 }

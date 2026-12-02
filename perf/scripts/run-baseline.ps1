@@ -1,4 +1,4 @@
-param(
+﻿param(
     [string]$Scenarios = "me,conversation,search,knowledge-list",
     [string]$Threads = "1,5,10",
     [ValidateRange(1, 3600)][int]$RampSeconds = 30,
@@ -9,7 +9,7 @@ param(
 . (Join-Path $PSScriptRoot "common.ps1")
 
 $baseUrl = Get-PerfBaseUrl
-$jmeterHome = if ($env:JMETER_HOME) { $env:JMETER_HOME } else { "E:\Jmeter\apache-jmeter-5.6.3" }
+$jmeterHome = if ($env:JMETER_HOME) { $env:JMETER_HOME } else { "E:\Dev\JMeter\apache-jmeter-5.6.3" }
 $jmeter = Join-Path $jmeterHome "bin\jmeter.bat"
 $jmx = Join-Path $PSScriptRoot "..\jmeter\ai-chat.jmx"
 $csvPointer = Join-Path $PSScriptRoot "..\local\latest-users-csv.txt"
@@ -59,7 +59,7 @@ foreach ($scenario in $scenarioValues) {
             throw "错误率超过 1%，停止升压: $scenario"
         }
 
-        $health = Invoke-PerfRequest -Uri "$baseUrl/actuator/health"
+        $health = Invoke-PerfRequest -Uri (Get-PerfHealthUrl)
         if ($health.status -ne "UP") {
             throw "服务健康状态异常，停止升压: $($health.status)"
         }

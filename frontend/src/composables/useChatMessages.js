@@ -69,15 +69,41 @@ export function useChatMessages() {
     type: 'chat'
   });
 
-  const createAiPlaceholder = (hasKnowledgeBases) => ({
+  const createAiPlaceholder = (hasKnowledgeBases, agentMode = false) => ({
     id: createClientId(),
     sender: 'ai',
     text: '',
+    toolSteps: [],
     timestamp: new Date().toLocaleString(),
     type: 'chat',
     completed: false,
-    status: hasKnowledgeBases ? '正在检索知识库' : '正在连接模型'
+    status: agentMode ? '正在分析问题与规划工具' : hasKnowledgeBases ? '正在检索知识库' : '正在连接模型'
   });
+
+  const upsertToolStep = (aiMessage, event) => {
+    if (!event || !event.stepId) return;
+    const currentAiMessage = ensureAiMessageVisible(aiMessage);
+    if (!currentAiMessage) return;
+    if (!Array.isArray(currentAiMessage.toolSteps)) {
+      currentAiMessage.toolSteps = [];
+    }
+    const existingIndex = currentAiMessage.toolSteps.findIndex((item) => item.stepId === event.stepId);
+    const nextStep = {
+      stepId: event.stepId,
+      toolName: event.toolName || 'tool',
+      status: event.status || 'STARTED',
+      summary: event.summary || '',
+      durationMs: typeof event.durationMs === 'number' ? event.durationMs : 0
+    };
+    if (existingIndex >= 0) {
+      currentAiMessage.toolSteps[existingIndex] = nextStep;
+    } else {
+      currentAiMessage.toolSteps.push(nextStep);
+    }
+    if (!currentAiMessage.text && nextStep.summary) {
+      currentAiMessage.status = nextStep.summary;
+    }
+  };
 
   const addUserMessage = (message) => {
     messages.value.push(message);
@@ -106,13 +132,16 @@ export function useChatMessages() {
     }
   };
 
-  const completeAiMessage = (aiMessage, text, aborted = false) => {
+  const completeAiMessage = (aiMessage, text, aborted = false, turnId = null) => {
     const currentAiMessage = ensureAiMessageVisible(aiMessage);
     if (!currentAiMessage) return;
 
     currentAiMessage.text = text.trim() || (aborted ? '已停止生成。' : '本次没有生成内容，请重试。');
     currentAiMessage.completed = true;
     currentAiMessage.status = '';
+    if (turnId) {
+      currentAiMessage.chatTurnId = turnId;
+    }
   };
 
   const failAiMessage = (aiMessage, error) => {
@@ -137,6 +166,7 @@ export function useChatMessages() {
     setMessages,
     setSystemMessage,
     updateAiStatus,
-    updateAiText
+    updateAiText,
+    upsertToolStep
   };
 }

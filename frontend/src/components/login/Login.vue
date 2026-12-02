@@ -1,7 +1,7 @@
 <template>
-  <AuthShell title-id="login-title" title="欢迎回来" description="登录后继续你的对话、搜索和知识库工作。">
-    <div class="test-account">
-      <span>测试账户已预填充</span>
+  <AuthShell title-id="login-title" title="登录">
+    <div v-if="!authPolicy.selfHostedMode" class="test-account">
+      <span>演示账号</span>
       <span>Dduo</span>
     </div>
 
@@ -50,25 +50,41 @@
       </button>
     </form>
 
-    <p class="auth-footer">
+    <p v-if="authPolicy.publicRegistrationEnabled" class="auth-footer">
       还没有账户？
       <router-link to="/register">立即注册</router-link>
+    </p>
+    <p v-else class="auth-footer">
+      账号由管理员分配
     </p>
   </AuthShell>
 </template>
 
 <script setup>
-import { computed, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import AuthShell from '../auth/AuthShell.vue';
 import { getApiErrorMessage } from '../../services/apiErrorService.js';
 import { userApiService } from '../../services/userApi.js';
 
 const router = useRouter();
+const authPolicy = ref({
+  selfHostedMode: false,
+  publicRegistrationEnabled: true,
+  guestLoginEnabled: true
+});
 const formData = ref({ username: 'Dduo', password: 'c123456' });
 const errors = ref({});
 const generalError = ref('');
 const isLoading = ref(false);
+
+onMounted(async () => {
+  const policy = await userApiService.getAuthPolicy();
+  authPolicy.value = policy;
+  if (policy.selfHostedMode) {
+    formData.value = { username: '', password: '' };
+  }
+});
 
 const validateUsername = () => {
   const username = formData.value.username.trim();

@@ -1,14 +1,18 @@
 <template>
   <div v-if="plain" class="message-content plain-message-content">{{ text }}</div>
-  <div v-else ref="contentRef" class="message-content" v-html="renderedHtml"></div>
+  <div v-else ref="contentRef" class="message-content" :class="{ 'is-streaming': !completed }">
+    <template v-if="renderedBlocks">
+      <div v-for="(html, index) in renderedBlocks" :key="index" class="md-block" v-html="html"></div>
+      <span v-if="!completed && renderedBlocks.length === 0" class="stream-caret" aria-hidden="true"></span>
+    </template>
+    <!-- 渲染器尚未加载完成时先显示纯文本，加载后自动替换为 Markdown -->
+    <div v-else class="md-fallback">{{ text }}<span v-if="!completed" class="stream-caret" aria-hidden="true"></span></div>
+  </div>
 </template>
 
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
-import DOMPurify from 'dompurify';
-import { marked } from 'marked';
-import hljs from '@/utils/highlight.js';
-import 'highlight.js/styles/atom-one-dark.css';
+import { loadMarkdownRenderer, markdownRenderer } from '@/utils/loadMarkdownRenderer.js';
 
 const props = defineProps({
   text: {
@@ -22,87 +26,75 @@ const props = defineProps({
   completed: {
     type: Boolean,
     default: true
+  },
+  maxCitations: {
+    type: Number,
+    default: 0
   }
 });
+
+const emit = defineEmits(['select-citation']);
 
 const contentRef = ref(null);
-let purifierHooksRegistered = false;
 
-marked.setOptions({
-  highlight(code, lang) {
-    const language = hljs.getLanguage(lang) ? lang : 'plaintext';
-    return hljs.highlight(code, { language }).value;
-  },
-  langPrefix: 'hljs language-',
-  gfm: true,
-  breaks: true
-});
-
-function escapeHtml(text) {
-  return text
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
+if (!props.plain && !markdownRenderer.value) {
+  loadMarkdownRenderer().catch(() => {});
 }
 
-function isSafeUrl(value) {
-  const normalized = value.trim().toLowerCase();
-  return normalized.startsWith('http://') ||
-    normalized.startsWith('https://') ||
-    normalized.startsWith('mailto:') ||
-    normalized.startsWith('/') ||
-    normalized.startsWith('#');
-}
-
-if (!purifierHooksRegistered) {
-  DOMPurify.addHook('afterSanitizeAttributes', (node) => {
-    if (node.nodeName === 'A') {
-      const href = node.getAttribute('href');
-      if (href && !isSafeUrl(href)) {
-        node.removeAttribute('href');
-      }
-      if (node.hasAttribute('href')) {
-        node.setAttribute('target', '_blank');
-        node.setAttribute('rel', 'noopener noreferrer');
-      }
+// 在最后一个可见文本节点后插入光标，让光标跟随正文（包括未闭合的代码块）
+function appendCaret(html) {
+  const template = document.createElement('template');
+  template.innerHTML = html;
+  const walker = document.createTreeWalker(template.content, NodeFilter.SHOW_TEXT);
+  let lastText = null;
+  while (walker.nextNode()) {
+    const node = walker.currentNode;
+    if (node.nodeValue.trim() && !node.parentElement?.closest('.code-header')) {
+      lastText = node;
     }
-  });
-  purifierHooksRegistered = true;
+  }
+  const caret = document.createElement('span');
+  caret.className = 'stream-caret';
+  caret.setAttribute('aria-hidden', 'true');
+  if (lastText) {
+    lastText.nodeValue = lastText.nodeValue.replace(/\s+$/, '');
+    lastText.after(caret);
+  } else {
+    template.content.append(caret);
+  }
+  return template.innerHTML;
 }
 
-const renderedHtml = computed(() => {
+// 已完成的块字符串不变，Vue 不会重写它们的 innerHTML，选区和复制按钮状态得以保留
+const renderedBlocks = computed(() => {
+  const renderer = markdownRenderer.value;
+  if (!renderer) {
+    return null;
+  }
   if (!props.text) {
-    return '';
+    return [];
   }
 
-  const rawHtml = marked.parse(escapeHtml(props.text));
-  const withCopyButton = rawHtml.replace(
-    /<pre><code class="(.*?)">/g,
-    `<div class="code-container">
-       <div class="code-header">
-         <span class="code-language">$1</span>
-         <button class="copy-btn" type="button" data-copy-code="true">复制</button>
-       </div>
-       <pre><code class="$1">`
-  );
-
-  return DOMPurify.sanitize(
-    withCopyButton.replace(/<\/code><\/pre>/g, '</code></pre></div>'),
-    {
-      ALLOWED_TAGS: [
-        'a', 'b', 'blockquote', 'br', 'button', 'code', 'div', 'em', 'h1', 'h2', 'h3', 'h4', 'h5',
-        'h6', 'hr', 'li', 'ol', 'p', 'pre', 'span', 'strong', 'table', 'tbody', 'td', 'th',
-        'thead', 'tr', 'ul'
-      ],
-      ALLOWED_ATTR: ['class', 'data-copy-code', 'href', 'rel', 'target', 'type'],
-      FORBID_ATTR: [/^on/i]
-    }
-  );
+  const blocks = renderer.renderSafeMarkdownBlocks(props.text, {
+    completed: props.completed,
+    maxCitations: props.maxCitations
+  });
+  if (!props.completed && blocks.length > 0) {
+    blocks[blocks.length - 1] = appendCaret(blocks[blocks.length - 1]);
+  }
+  return blocks;
 });
 
-async function handleCopyClick(event) {
+async function handleContentClick(event) {
+  const citationButton = event.target.closest('[data-citation-index]');
+  if (citationButton && contentRef.value?.contains(citationButton)) {
+    const index = Number(citationButton.dataset.citationIndex);
+    if (Number.isInteger(index) && index > 0) {
+      emit('select-citation', index);
+    }
+    return;
+  }
+
   const button = event.target.closest('[data-copy-code="true"]');
   if (!button || !contentRef.value?.contains(button)) {
     return;
@@ -121,11 +113,11 @@ async function handleCopyClick(event) {
 }
 
 onMounted(() => {
-  contentRef.value?.addEventListener('click', handleCopyClick);
+  contentRef.value?.addEventListener('click', handleContentClick);
 });
 
 onBeforeUnmount(() => {
-  contentRef.value?.removeEventListener('click', handleCopyClick);
+  contentRef.value?.removeEventListener('click', handleContentClick);
 });
 </script>
 
@@ -140,6 +132,35 @@ onBeforeUnmount(() => {
   user-select: text;
 }
 
+.md-block {
+  display: contents;
+}
+
+.md-fallback {
+  white-space: pre-wrap;
+}
+
+.message-content :deep(.stream-caret) {
+  animation: caretBlink 1s steps(1, end) infinite;
+  background: var(--text-primary);
+  display: inline-block;
+  height: 1.1em;
+  margin-left: 2px;
+  vertical-align: text-bottom;
+  width: 0.5em;
+}
+
+@keyframes caretBlink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .message-content :deep(.stream-caret) {
+    animation: none;
+  }
+}
+
 .plain-message-content {
   white-space: pre-wrap;
 }
@@ -148,7 +169,7 @@ onBeforeUnmount(() => {
   margin-bottom: 1rem;
 }
 
-.message-content :deep(p:last-child) {
+.md-block:last-child > :deep(:last-child) {
   margin-bottom: 0;
 }
 
@@ -209,20 +230,21 @@ onBeforeUnmount(() => {
 }
 
 .message-content :deep(code) {
-  background: var(--bg-tertiary);
+  background: var(--surface-2);
+  border: 1px solid var(--border-subtle);
   color: var(--text-accent);
-  padding: 0.2em 0.4em;
-  border-radius: 4px;
+  padding: 0.15em 0.4em;
+  border-radius: var(--radius-sm);
   font-size: 0.875em;
-  font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
+  font-family: var(--font-mono);
 }
 
 .message-content :deep(pre) {
   margin: 1em 0;
   padding: 0;
   background: var(--surface-1);
-  border-radius: 8px;
-  color: var(--text-secondary);
+  border-radius: var(--radius-md);
+  color: var(--text-primary);
 }
 
 .message-content :deep(.code-container pre) {
@@ -232,7 +254,7 @@ onBeforeUnmount(() => {
 
 .message-content :deep(.code-container) {
   margin: 1em 0;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   overflow: hidden;
   background: var(--surface-1);
   border: 1px solid var(--border-subtle);
@@ -242,43 +264,73 @@ onBeforeUnmount(() => {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 8px 12px;
+  padding: 6px 12px;
   background: var(--surface-2);
-  color: var(--text-secondary);
-  font-size: 0.8em;
+  border-bottom: 1px solid var(--border-subtle);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
 }
 
 .message-content :deep(.code-language) {
-  font-weight: 500;
+  font-weight: 600;
   text-transform: uppercase;
 }
 
 .message-content :deep(.copy-btn) {
   background: var(--surface-3);
   color: var(--text-primary);
-  border: none;
-  padding: 4px 8px;
-  border-radius: 4px;
+  border: 1px solid var(--border-subtle);
+  padding: 3px 8px;
+  border-radius: var(--radius-sm);
   cursor: pointer;
-  font-size: 12px;
-  transition: background 0.2s;
+  font-size: 11.5px;
+  transition: background-color var(--transition-fast), color var(--transition-fast);
 }
 
 .message-content :deep(.copy-btn:hover) {
   background: var(--surface-hover);
+  color: var(--text-strong);
 }
 
 .message-content :deep(pre code),
 .message-content :deep(pre code.hljs) {
-  padding: 1em !important;
-  font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
-  font-size: 14px;
-  line-height: 1.5;
+  padding: 12px 14px !important;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.55;
   display: block;
   overflow-x: auto;
   max-height: 500px;
   background: transparent !important;
+  border: 0 !important;
   color: inherit !important;
+}
+
+.message-content :deep(.citation-badge) {
+  background: var(--info-bg);
+  border: 1px solid var(--info-border);
+  border-radius: 3px;
+  color: var(--link-color);
+  cursor: pointer;
+  display: inline-block;
+  font-family: var(--font-mono);
+  font-size: 0.78em;
+  font-weight: 600;
+  line-height: 1.25;
+  margin: 0 2px;
+  padding: 0 4px;
+  vertical-align: super;
+}
+
+.message-content :deep(.citation-badge:hover) {
+  background: var(--link-color);
+  color: var(--canvas);
+}
+
+.message-content :deep(.citation-badge:focus-visible) {
+  outline: 2px solid var(--text-primary);
+  outline-offset: 2px;
 }
 
 .message-content::selection,

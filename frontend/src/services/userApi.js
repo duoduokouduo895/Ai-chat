@@ -3,7 +3,11 @@ import apiClient from './apiClient'; // 导入统一的apiClient
 import router from '../router/index.js';
 import heartbeatService from './heartbeatService.js';
 import guestSessionService from './guestSessionService.js';
-import authSessionService from './authSessionService.js';
+import authSessionService, {
+  bumpSessionEpoch,
+  getSessionEpoch,
+  markAuthReady
+} from './authSessionService.js';
 import { getApiErrorMessage } from './apiErrorService.js';
 import {
   isLoggedIn,
@@ -11,8 +15,33 @@ import {
   markRegisteredSession
 } from './sessionStore.mjs';
 
+let cachedAuthPolicy = null;
+
 // 用户API服务
 export const userApiService = {
+  // 获取实例认证策略（区分自托管团队模式与公开模式）
+  getAuthPolicy: async ({ force = false } = {}) => {
+    if (cachedAuthPolicy && !force) {
+      return cachedAuthPolicy;
+    }
+    try {
+      const response = await apiClient.get('/users/auth-policy', { skipAuth: true });
+      const data = response?.data || {};
+      cachedAuthPolicy = {
+        selfHostedMode: Boolean(data.selfHostedMode),
+        publicRegistrationEnabled: data.publicRegistrationEnabled !== false,
+        guestLoginEnabled: data.guestLoginEnabled !== false
+      };
+      return cachedAuthPolicy;
+    } catch {
+      return {
+        selfHostedMode: false,
+        publicRegistrationEnabled: true,
+        guestLoginEnabled: true
+      };
+    }
+  },
+
   // 用户注册
   register: async (userData) => {
     try {
@@ -39,6 +68,7 @@ export const userApiService = {
       const cleanToken = token.trim();
       markRegisteredSession(cleanToken);
       guestSessionService.clearGuestSession();
+      bumpSessionEpoch();
 
       // 登录成功后启动心跳服务
       heartbeatService.start();
@@ -57,21 +87,34 @@ export const userApiService = {
 
   // 游客登录 (自动创建并获取 Token)
   loginGuest: async () => {
+    const startEpoch = getSessionEpoch();
     try {
       const response = await apiClient.post('/users/guest', null, { skipAuth: true });
       const { token } = response.data;
 
+      if (getSessionEpoch() !== startEpoch || userApiService.isLoggedIn()) {
+        if (getSessionEpoch() === startEpoch) {
+          markAuthReady(true);
+        }
+        return { success: false, aborted: true };
+      }
+
       const cleanToken = token.trim();
       markGuestSession(cleanToken);
+      bumpSessionEpoch();
 
       heartbeatService.start();
       guestSessionService.start();
 
       return {
         success: true,
-        token: token
+        token: cleanToken
       };
     } catch (error) {
+      if (getSessionEpoch() !== startEpoch) {
+        return { success: false, aborted: true };
+      }
+      markAuthReady(false);
       return {
         success: false,
         message: getApiErrorMessage(error, '游客登录失败，请稍后重试')
@@ -115,6 +158,7 @@ export const userApiService = {
 
       markRegisteredSession(token.trim());
       guestSessionService.clearGuestSession();
+      bumpSessionEpoch();
       heartbeatService.start();
 
       return {

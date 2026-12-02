@@ -64,6 +64,20 @@ pwsh -NoProfile -File .\perf\scripts\sse-benchmark.ps1 -ConcurrencyLevels 1,3,5,
 pwsh -NoProfile -File .\perf\scripts\sse-benchmark.ps1 -KnowledgeBaseIds 1
 ```
 
+### 5.1 零费用本地 Mock SSE 长连接极限压测（排除外部模型 429 限流干扰）
+
+使用仓库内置的 OpenAI 兼容 Mock SSE Server（纯 Python 标准库，无第三方依赖）固定 TTFT 与吐字间隔，专测 WebFlux / R2DBC / Redis 并发租约与 Netty Direct Memory 容量上限：
+
+```powershell
+# 终端 1：启动本地 Mock OpenAI SSE Server（默认监听 127.0.0.1:18080/v1）
+python -X utf8 .\perf\scripts\mock-openai-sse-server.py --port 18080 --ttft-ms 120 --token-interval-ms 25 --tokens 16
+
+# 终端 2：将本地测试模型 base-url 指向 http://127.0.0.1:18080/v1 后启动后端，再运行阶梯 SSE 压测
+pwsh -NoProfile -File .\perf\scripts\metrics-snapshot.ps1 -Label sse-before
+pwsh -NoProfile -File .\perf\scripts\sse-benchmark.ps1 -ConcurrencyLevels 1,5,10,20,50 -RequestsPerLevel 50
+pwsh -NoProfile -File .\perf\scripts\metrics-snapshot.ps1 -Label sse-after
+```
+
 ## 6. 收尾与清理
 
 ```powershell

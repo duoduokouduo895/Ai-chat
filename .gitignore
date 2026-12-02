@@ -1,6 +1,8 @@
 HELP.md
 target/
 target-codex/
+__pycache__/
+*.py[cod]
 .mvn/wrapper/maven-wrapper.jar
 !**/src/main/**/target/
 !**/src/test/**/target/
@@ -45,8 +47,10 @@ build/
 /deploy/deploy.config.json
 /deploy/deploy.config.jsonc
 **/.env
+**/.env.selfhost
 **/.env.*.local
 !**/.env.example
+!**/.env.selfhost.example
 
 ### Local database exports ###
 /sql/ai_agent_db.sql
@@ -62,6 +66,7 @@ build/
 
 ### Local agent and generated artifacts ###
 /AGENTS.md
+/.impeccable/
 /work/
 /artifacts/
 /docs/handoffs/

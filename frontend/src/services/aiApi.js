@@ -5,7 +5,7 @@ import { readSseEventStream } from './sseEventStream.mjs';
 const API_BASE_URL = apiClient.defaults.baseURL;
 
 export const aiApiService = {
-    async chatStream(chatRequest, onData, onComplete, onError, onMetadata, onStatus, abortController = null, onRetrieval = null) {
+    async chatStream(chatRequest, onData, onComplete, onError, onMetadata, onStatus, abortController = null, onRetrieval = null, onTool = null) {
         try {
 
             // 确保chatRequest包含所有必要字段
@@ -14,10 +14,11 @@ export const aiApiService = {
                 model: chatRequest.model || chatRequest.modelId,
                 conversationId: chatRequest.conversationId,
                 clientMessageId: chatRequest.clientMessageId,
-                // 支持知识库相关参数
+                // 支持知识库与受控 Agent 模式参数
                 knowledgeBaseIds: chatRequest.knowledgeBaseIds || null,
                 maxRetrievedDocs: chatRequest.maxRetrievedDocs || 5,
                 minSimilarity: chatRequest.minSimilarity || 0.3,  // 与后端配置保持一致
+                agentMode: chatRequest.agentMode === true ? true : null,
                 // 其他可选参数
                 saveMessage: chatRequest.saveMessage !== false,
                 streaming: chatRequest.streaming !== false
@@ -53,19 +54,24 @@ export const aiApiService = {
             }
 
             let streamErrored = false;
+            let completePayload = null;
             await readSseEventStream(response, {
                 onMessage: onData,
                 onMetadata,
                 onStatus,
                 onRetrieval,
+                onTool,
+                onComplete: (payload) => {
+                    completePayload = payload || null;
+                },
                 onError: (error) => {
                     streamErrored = true;
                     if (onError) onError(error);
                 }
             });
 
-            // 流式响应正常完成后调用 onComplete
-            if (!streamErrored && onComplete) onComplete();
+            // 流式响应正常完成后调用 onComplete，透传 turnId 等完成元数据
+            if (!streamErrored && onComplete) onComplete(false, completePayload);
 
         } catch (error) {
             // Handle AbortError specifically to not treat it as a scary error

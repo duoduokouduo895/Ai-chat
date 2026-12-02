@@ -42,3 +42,60 @@ export const getParseStatus = (status) => ({
   PARSED: { label: '已解析', className: 'status-success' },
   FAILED: { label: '解析失败', className: 'status-danger' }
 }[status] || { label: status || '未知', className: 'status-info' });
+
+export const getEmbeddingStatus = (doc) => {
+  const embeddingStatus = String(doc?.embeddingStatus || '').toUpperCase();
+  const parseStatus = String(doc?.parseStatus || '').toUpperCase();
+  const hasChunks = doc?.chunkCount == null ? null : Number(doc.chunkCount) > 0;
+
+  if (embeddingStatus === 'FAILED') {
+    return { label: '索引失败', className: 'status-danger' };
+  }
+  if (embeddingStatus === 'SKIPPED') {
+    return { label: '已跳过', className: 'status-info' };
+  }
+  if (doc?.isEmbedded === true) {
+    return { label: '已可检索', className: 'status-success' };
+  }
+  if (embeddingStatus === 'COMPLETED') {
+    if (doc?.isEmbedded === false || hasChunks === false) {
+      return { label: '无可索引分块', className: 'status-info' };
+    }
+    return { label: '已可检索', className: 'status-success' };
+  }
+  if (parseStatus === 'FAILED') {
+    return { label: '索引失败', className: 'status-danger' };
+  }
+  return { label: '入库中', className: 'status-warning' };
+};
+
+export const normalizeKnowledgeScope = (kb) => {
+  if (kb?.visibilityScope) return String(kb.visibilityScope).toUpperCase();
+  return kb?.isPublic ? 'TEAM_ALL' : 'PRIVATE';
+};
+
+export const canManageKnowledgeBase = (kb, user) => {
+  if (!kb || !user) return false;
+  const roles = Array.isArray(user.roles) ? user.roles : [];
+  const isMaintainer = roles.includes('MAINTAINER');
+  const currentUserId = user.userId ?? user.id ?? null;
+  const isOwner = currentUserId != null
+    && kb.creatorId != null
+    && Number(kb.creatorId) === Number(currentUserId);
+  const scope = normalizeKnowledgeScope(kb);
+  if (scope === 'TEAM_ALL') {
+    return isMaintainer || isOwner;
+  }
+  if (scope === 'MAINTAINER_ONLY') {
+    return isMaintainer;
+  }
+  return isOwner;
+};
+
+export const canDeleteKnowledgeBase = (kb, user) => {
+  if (!kb || !user) return false;
+  const currentUserId = user.userId ?? user.id ?? null;
+  return currentUserId != null
+    && kb.creatorId != null
+    && Number(kb.creatorId) === Number(currentUserId);
+};

@@ -2,29 +2,16 @@
   <main class="auth-shell">
     <section class="auth-panel" :aria-labelledby="titleId">
       <header class="auth-brand">
-        <span class="brand-wordmark" aria-hidden="true">dduo</span>
+        <span class="brand-mark" aria-hidden="true">TK</span>
         <div>
-          <p>Dduo Workspace</p>
+          <p class="brand-kicker mono-num">TeamKB</p>
           <h1 :id="titleId">{{ title }}</h1>
         </div>
       </header>
 
-      <p class="auth-description">{{ description }}</p>
+      <p v-if="description" class="auth-description">{{ description }}</p>
       <slot />
     </section>
-
-    <aside class="auth-context" aria-label="产品说明">
-      <div class="context-content">
-        <span class="context-kicker">AI CHAT WORKSPACE</span>
-        <h2>让对话、搜索与知识库保持在同一个安静的工作区。</h2>
-        <p>选择模型，沉浸提问，需要时再打开历史与知识库。</p>
-        <div class="context-points">
-          <span>多模型切换</span>
-          <span>知识库问答</span>
-          <span>历史检索</span>
-        </div>
-      </div>
-    </aside>
   </main>
 </template>
 
@@ -32,7 +19,7 @@
 defineProps({
   titleId: { type: String, required: true },
   title: { type: String, required: true },
-  description: { type: String, required: true }
+  description: { type: String, default: '' }
 });
 </script>
 
@@ -42,27 +29,40 @@ defineProps({
   color: var(--text-primary);
   display: grid;
   font-family: var(--font-family);
-  grid-template-columns: minmax(360px, 480px) 1fr;
   min-height: 100dvh;
+  padding: 24px 16px;
+  place-items: center;
 }
 
 .auth-panel {
   align-self: center;
-  padding: 46px clamp(24px, 5vw, 72px);
+  background: var(--surface-2);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  padding: 28px 24px;
+  width: min(100%, 380px);
 }
 
 .auth-brand {
   align-items: center;
   display: flex;
-  gap: 14px;
+  gap: 11px;
+  margin-bottom: 22px;
 }
 
-.brand-wordmark {
-  color: var(--text-primary);
+.brand-mark {
+  align-items: center;
+  background: var(--accent);
+  border-radius: var(--radius-sm);
+  color: var(--text-on-accent);
+  display: inline-flex;
+  flex: 0 0 34px;
   font-family: var(--font-mono);
-  font-size: 22px;
+  font-size: 12px;
   font-weight: 700;
-  letter-spacing: 0.12em;
+  height: 34px;
+  justify-content: center;
+  letter-spacing: 0.04em;
 }
 
 .auth-brand p,
@@ -70,81 +70,24 @@ defineProps({
   margin: 0;
 }
 
-.auth-brand p,
-.context-kicker {
+.brand-kicker {
   color: var(--text-muted);
-  font-size: var(--font-size-xs);
-  font-weight: 700;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
+  font-size: 11px;
+  font-weight: 600;
 }
 
 .auth-brand h1 {
-  font-size: 25px;
-  letter-spacing: -0.025em;
-  margin-top: 3px;
+  color: var(--text-strong);
+  font-size: 19px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  margin-top: 2px;
 }
 
 .auth-description {
   color: var(--text-secondary);
   font-size: var(--font-size-sm);
-  line-height: 1.7;
-  margin: 20px 0 26px;
-}
-
-.auth-context {
-  align-items: center;
-  background: var(--surface-1);
-  border-left: 1px solid var(--border-subtle);
-  display: flex;
-  padding: 7vw;
-}
-
-.context-content {
-  max-width: 620px;
-}
-
-.context-content h2 {
-  font-size: clamp(28px, 4vw, 50px);
-  letter-spacing: -0.05em;
-  line-height: 1.12;
-  margin: 14px 0;
-}
-
-.context-content p {
-  color: var(--text-secondary);
-  line-height: 1.75;
-  max-width: 54ch;
-}
-
-.context-points {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 26px;
-}
-
-.context-points span {
-  border: 1px solid var(--border-subtle);
-  border-radius: 999px;
-  color: var(--text-secondary);
-  font-size: var(--font-size-xs);
-  padding: 7px 10px;
-}
-
-@media (max-width: 860px) {
-  .auth-shell {
-    display: flex;
-  }
-
-  .auth-panel {
-    margin: auto;
-    max-width: 480px;
-    width: 100%;
-  }
-
-  .auth-context {
-    display: none;
-  }
+  line-height: 1.6;
+  margin: 0 0 18px;
 }
 </style>

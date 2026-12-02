@@ -1,26 +1,32 @@
 import { computed, reactive, ref, watch } from 'vue';
-import { ElMessage } from 'element-plus/es/components/message/index';
+import { notify } from '@/services/feedback.mjs';
 import { getApiErrorMessage } from '@/services/apiErrorService.js';
+import { normalizeKnowledgeScope } from '@/utils/knowledgeDisplay.js';
 
 const defaultFormData = () => ({
   name: '',
   description: '',
   isPublic: false,
+  visibilityScope: 'PRIVATE',
   tags: [],
   status: 'ACTIVE',
   autoUpdate: true,
   enableRAG: true
 });
 
-const toFormData = (knowledgeBase) => ({
-  name: knowledgeBase?.name || '',
-  description: knowledgeBase?.description || '',
-  isPublic: knowledgeBase?.isPublic || false,
-  tags: Array.isArray(knowledgeBase?.tags) ? [...knowledgeBase.tags] : [],
-  status: knowledgeBase?.status || 'ACTIVE',
-  autoUpdate: knowledgeBase?.autoUpdate !== false,
-  enableRAG: knowledgeBase?.enableRAG !== false
-});
+const toFormData = (knowledgeBase) => {
+  const scope = normalizeKnowledgeScope(knowledgeBase);
+  return {
+    name: knowledgeBase?.name || '',
+    description: knowledgeBase?.description || '',
+    isPublic: scope === 'TEAM_ALL',
+    visibilityScope: scope,
+    tags: Array.isArray(knowledgeBase?.tags) ? [...knowledgeBase.tags] : [],
+    status: knowledgeBase?.status || 'ACTIVE',
+    autoUpdate: knowledgeBase?.autoUpdate !== false,
+    enableRAG: knowledgeBase?.enableRAG !== false
+  };
+};
 
 export function useKnowledgeBaseForm(props, emit) {
   const isSubmitting = ref(false);
@@ -64,14 +70,15 @@ export function useKnowledgeBaseForm(props, emit) {
       emit('save', {
         name: formData.name.trim(),
         description: formData.description.trim() || null,
-        isPublic: formData.isPublic,
+        visibilityScope: formData.visibilityScope,
+        isPublic: formData.visibilityScope === 'TEAM_ALL',
         tags: formData.tags,
         status: formData.status,
         autoUpdate: formData.autoUpdate,
         enableRAG: formData.enableRAG
       });
     } catch (error) {
-      ElMessage.error(getApiErrorMessage(error, '表单提交失败，请稍后重试'));
+      notify.error(getApiErrorMessage(error, '表单提交失败，请稍后重试'));
     } finally {
       isSubmitting.value = false;
     }

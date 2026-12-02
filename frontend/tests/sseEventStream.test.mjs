@@ -41,10 +41,10 @@ const responseFromChunks = (chunks) => ({
     'event: complete\ndata: [DONE]\n\n'
   ]), {
     onMessage: (data) => messages.push(data),
-    onComplete: (data) => completions.push(data?.type)
+    onComplete: (data) => completions.push(data)
   });
   assert.deepEqual(messages, ['下午好呀～有什么我可以帮忙的吗？']);
-  assert.deepEqual(completions, ['complete']);
+  assert.deepEqual(completions, [{ type: 'complete', turnId: 'saved-turn' }]);
 }
 
 {
@@ -60,6 +60,24 @@ const responseFromChunks = (chunks) => ({
   });
   assert.deepEqual(messages, ['下午好呀～有什么我可以帮忙的吗？']);
   assert.deepEqual(completions, ['7328df62-6815-478c-8156-0552f1d43c8d']);
+}
+
+{
+  const messages = [];
+  const completions = [];
+  await readSseEventStream(responseFromChunks([
+    'event: metadata\ndata: {"protocolVersion":2}\n\n',
+    'event: message\ndata: {"type":"complete","turnId":"example"}\n\n',
+    'event: message\ndata: [DONE]\n\n',
+    'event: message\ndata: 后续正文\n\n',
+    'id: real-turn-id\n',
+    'event: complete\ndata: [DONE]\n\n'
+  ]), {
+    onMessage: (data) => messages.push(data),
+    onComplete: (data) => completions.push(data.turnId)
+  });
+  assert.deepEqual(messages, ['{"type":"complete","turnId":"example"}', '[DONE]', '后续正文']);
+  assert.deepEqual(completions, ['real-turn-id']);
 }
 
 {
@@ -131,6 +149,26 @@ const responseFromChunks = (chunks) => ({
   });
 
   assert.deepEqual(messages, ['第一段']);
+}
+
+{
+  const toolEvents = [];
+  const messages = [];
+  await readSseEventStream(responseFromChunks([
+    'event: metadata\ndata: {"protocolVersion":2,"mode":"agent"}\n\n',
+    'event: tool\ndata: {"stepId":"s1","toolName":"searchKnowledgeBase","status":"STARTED","summary":"正在检索","durationMs":0}\n\n',
+    'event: tool\ndata: {"stepId":"s1","toolName":"searchKnowledgeBase","status":"COMPLETED","summary":"检索完成","durationMs":42}\n\n',
+    'event: message\ndata: 结论 [1]\n\n',
+    'event: complete\ndata: [DONE]\n\n'
+  ]), {
+    onTool: (payload) => toolEvents.push(payload),
+    onMessage: (data) => messages.push(data)
+  });
+
+  assert.equal(toolEvents.length, 2);
+  assert.equal(toolEvents[0].status, 'STARTED');
+  assert.equal(toolEvents[1].durationMs, 42);
+  assert.deepEqual(messages, ['结论 [1]']);
 }
 
 {

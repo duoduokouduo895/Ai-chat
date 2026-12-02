@@ -40,14 +40,14 @@ const visibleModels = computed(() => {
 .model-pills {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 5px;
 }
 
 .model-pill {
   align-items: center;
-  background: transparent;
+  background: var(--surface-1);
   border: 1px solid var(--border-subtle);
-  border-radius: 999px;
+  border-radius: var(--radius-sm);
   color: var(--text-secondary);
   cursor: pointer;
   display: inline-flex;
@@ -55,29 +55,33 @@ const visibleModels = computed(() => {
   font-size: var(--font-size-xs);
   gap: 6px;
   min-height: 30px;
-  padding: 5px 10px;
-  transition: background var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
+  padding: 0 9px;
+  transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
 }
 
-.model-pill:hover,
-.model-pill:focus-visible {
+.model-pill:hover {
   background: var(--surface-3);
-  border-color: var(--border-strong);
-  color: var(--text-primary);
-  outline: none;
+  border-color: var(--border-default);
+  color: var(--text-strong);
+}
+
+.model-pill:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .model-pill.active {
-  background: var(--accent-soft);
+  background: var(--surface-3);
   border-color: var(--border-strong);
-  color: var(--text-accent);
+  color: var(--text-strong);
+  font-weight: 600;
 }
 
 .model-dot {
   background: currentColor;
   border-radius: 50%;
-  height: 6px;
-  opacity: 0.78;
-  width: 6px;
+  height: 5px;
+  opacity: 0.85;
+  width: 5px;
 }
 </style>

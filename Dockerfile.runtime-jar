@@ -4,5 +4,11 @@
 ARG BASE_IMAGE=ai-chat-backend:production
 FROM ${BASE_IMAGE}
 
-ARG APP_JAR=ai-chat-app/target/ai-chat-app-1.0.0.jar
+USER root
+RUN mkdir -p /var/lib/ai-chat/storage /var/log/ai-chat \
+    && chown -R 10001:10001 /var/lib/ai-chat /var/log/ai-chat
+USER 10001:10001
+
+ARG APP_JAR=target/ai-chat-1.0.0.jar
 COPY --chown=10001:10001 ${APP_JAR} /opt/aichat/application.jar
+COPY --chown=10001:10001 --chmod=0555 deploy/docker-entrypoint.sh /opt/aichat/bin/docker-entrypoint.sh

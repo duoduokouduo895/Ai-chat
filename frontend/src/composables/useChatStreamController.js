@@ -23,7 +23,7 @@ export function useChatStreamController({
 
     const userMessageContent = data.message;
     const userMessage = chatMessages.createUserMessage(userMessageContent);
-    const aiMessage = chatMessages.createAiPlaceholder(data.knowledgeBaseIds?.length > 0);
+    const aiMessage = chatMessages.createAiPlaceholder(data.knowledgeBaseIds?.length > 0, Boolean(data.agentMode));
 
     chatMessages.addUserMessage(userMessage);
     chatMessages.ensureAiMessageVisible(aiMessage);
@@ -34,6 +34,10 @@ export function useChatStreamController({
       conversationId: conversationId.value,
       clientMessageId: userMessage.id
     };
+
+    if (data.agentMode) {
+      chatRequest.agentMode = true;
+    }
 
     if (data.knowledgeBaseIds && data.knowledgeBaseIds.length > 0) {
       chatRequest.knowledgeBaseIds = data.knowledgeBaseIds;
@@ -102,14 +106,14 @@ export function useChatStreamController({
           currentAiMessage.status = '';
         }
       },
-      (aborted) => {
+      (aborted, completePayload) => {
         if (responseCompleted) return;
         responseCompleted = true;
         if (updateFrame) {
           cancelAnimationFrame(updateFrame);
           updateFrame = 0;
         }
-        chatMessages.completeAiMessage(aiMessage, aiResponseText, aborted);
+        chatMessages.completeAiMessage(aiMessage, aiResponseText, aborted, completePayload?.turnId || null);
         finishRequest();
         if (aiResponseText.trim()) {
           loadRecentConversations();
@@ -139,6 +143,11 @@ export function useChatStreamController({
         if (responseCompleted) return;
         resetIdleTimer();
         chatMessages.ensureAiMessageVisible(aiMessage).retrieval = retrieval;
+      },
+      (toolEvent) => {
+        if (responseCompleted) return;
+        resetIdleTimer();
+        chatMessages.upsertToolStep?.(aiMessage, toolEvent);
       }
     );
   };

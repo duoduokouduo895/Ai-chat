@@ -1,12 +1,19 @@
 import { defineStore } from 'pinia'
 
-import { getCurrentUser, login as loginApi, logout as logoutApi } from '@/api/auth'
+import {
+  getCurrentUser,
+  login as loginApi,
+  logout as logoutApi,
+  recoveryLogin as recoveryLoginApi,
+} from '@/api/auth'
 import { clearToken, getToken, setToken as persistToken } from '@/utils/token'
 
 export const useAuthStore = defineStore('auth', {
   state: () => ({
     token: getToken(),
     username: '',
+    principalSource: '',
+    roles: [],
     userLoaded: false,
     loginLoading: false,
   }),
@@ -24,11 +31,11 @@ export const useAuthStore = defineStore('auth', {
 
       clearToken()
     },
-    async login(payload) {
+    async login(payload, { recovery = false } = {}) {
       this.loginLoading = true
 
       try {
-        const response = await loginApi(payload)
+        const response = recovery ? await recoveryLoginApi(payload) : await loginApi(payload)
         const token = response?.token
 
         if (!token) {
@@ -49,6 +56,8 @@ export const useAuthStore = defineStore('auth', {
 
       const response = await getCurrentUser()
       this.username = response?.username || ''
+      this.principalSource = response?.principalSource || ''
+      this.roles = Array.isArray(response?.roles) ? response.roles : []
       this.userLoaded = true
       return response
     },
@@ -64,6 +73,8 @@ export const useAuthStore = defineStore('auth', {
     clearAuth() {
       this.token = ''
       this.username = ''
+      this.principalSource = ''
+      this.roles = []
       this.userLoaded = false
       this.loginLoading = false
       clearToken()
