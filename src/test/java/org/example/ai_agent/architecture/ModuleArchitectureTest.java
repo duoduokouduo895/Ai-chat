@@ -59,4 +59,17 @@ class ModuleArchitectureTest {
                     "io.r2dbc..",
                     "io.lettuce..")
             .because("completed conversation context is a framework-free domain contract");
+
+    @ArchTest
+    static final ArchRule ticketDomainTypesHaveNoFrameworkOrAdapterDependencies = noClasses()
+            .that().resideInAnyPackage("..ticket.domain..")
+            .should().dependOnClassesThat().resideInAnyPackage(
+                    "org.springframework..",
+                    "org.springframework.data..",
+                    "com.rabbitmq..",
+                    "co.elastic.clients..",
+                    "com.aliyun.oss..",
+                    "io.r2dbc..",
+                    "io.lettuce..")
+            .because("ticket state machine and domain types must stay framework-free");
 }

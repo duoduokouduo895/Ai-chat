@@ -1,8 +1,13 @@
 package org.example.ai_agent.document.service;
 
 import org.example.ai_agent.document.dto.DocumentDto;
+import org.example.ai_agent.document.dto.DocumentIngestionTaskDto;
 import org.example.ai_agent.document.dto.DocumentListProjection;
 import org.example.ai_agent.document.dto.AdminDocumentSummaryProjection;
+import org.example.ai_agent.document.entity.DocumentVersionRow;
+import org.example.ai_agent.document.entity.IngestionRunRow;
+import org.example.ai_agent.document.repository.DocumentVersionRepository;
+import org.example.ai_agent.document.repository.IngestionRunRepository;
 import org.example.ai_agent.knowledge.dto.KnowledgeBaseDto;
 import org.example.ai_agent.knowledge.entity.KnowledgeBase;
 import org.example.ai_agent.knowledge.entity.KnowledgeDocument;
@@ -270,6 +275,153 @@ class DocumentServiceImplTest {
                     org.junit.jupiter.api.Assertions.assertEquals(21L, result.getSummary().get("documentCount"));
                     org.junit.jupiter.api.Assertions.assertEquals(7L, result.getSummary().get("uploaderCount"));
                     org.junit.jupiter.api.Assertions.assertEquals(4096L, result.getSummary().get("totalFileSize"));
+                })
+                .verifyComplete();
+    }
+
+    @Test
+    void createMarkdownDocument_shouldPersistQueueIngestionAndCleanupOssOnDbFailure() {
+        DocumentVersionRepository versionRepo = org.mockito.Mockito.mock(DocumentVersionRepository.class);
+        IngestionRunRepository runRepo = org.mockito.Mockito.mock(IngestionRunRepository.class);
+        DocumentServiceImpl m3Service = new DocumentServiceImpl(
+                documentRepository, knowledgeBaseService, ossService, documentIngestionService,
+                userRepository, knowledgeCleanupCommands, documentUploadValidator, transactionalOperator,
+                versionRepo, runRepo);
+
+        KnowledgeBase kb = new KnowledgeBase();
+        kb.setId(30L);
+        OssService.OssFileInfo ossInfo = new OssService.OssFileInfo(
+                "knowledge/kb_30/guide.md", "https://oss.example/guide.md", 12L, "text/markdown; charset=utf-8");
+
+        when(knowledgeBaseService.getAuthorizedKnowledgeBase(30L, 42L, false, true, true))
+                .thenReturn(Mono.just(kb));
+        when(ossService.uploadKnowledgeDocument(eq(30L), eq("排障指南.md"), any(), anyLong(), eq("text/markdown; charset=utf-8")))
+                .thenReturn(Mono.just(ossInfo));
+        when(documentRepository.save(any(KnowledgeDocument.class))).thenAnswer(inv -> {
+            KnowledgeDocument doc = inv.getArgument(0);
+            doc.setId(888L);
+            return Mono.just(doc);
+        });
+        when(knowledgeBaseService.adjustDocumentCount(30L, 1)).thenReturn(Mono.empty());
+        when(documentIngestionService.startIngestion(888L, 30L, "auto", true))
+                .thenReturn(Mono.just(new DocumentIngestionTaskDto(888L, 30L, "START", "PARSE", "auto", true, java.time.LocalDateTime.now())));
+        IngestionRunRow run = new IngestionRunRow();
+        run.setId("run-888");
+        run.setVersionId(999L);
+        run.setGeneration(1L);
+        run.setStatus("PENDING");
+        when(runRepo.findByDocumentIdAndGeneration(888L, 1L)).thenReturn(Mono.just(run));
+        when(transactionalOperator.transactional(any(Mono.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        StepVerifier.create(m3Service.createMarkdownDocument(30L, "排障指南", "# 方案\n重建索引", 42L, false, true))
+                .assertNext(created -> {
+                    org.junit.jupiter.api.Assertions.assertEquals(888L, created.documentId());
+                    org.junit.jupiter.api.Assertions.assertEquals(999L, created.versionId());
+                    org.junit.jupiter.api.Assertions.assertEquals("run-888", created.runId());
+                    org.junit.jupiter.api.Assertions.assertEquals("排障指南.md", created.fileName());
+                })
+                .verifyComplete();
+
+        // DB failure should clean up OSS object
+        when(documentRepository.save(any(KnowledgeDocument.class)))
+                .thenReturn(Mono.error(new RuntimeException("db down")));
+        when(ossService.deleteFile("knowledge/kb_30/guide.md")).thenReturn(Mono.just(true));
+
+        StepVerifier.create(m3Service.createMarkdownDocument(30L, "排障指南", "# 方案\n重建索引", 42L, false, true))
+                .expectErrorMessage("db down")
+                .verify();
+
+        verify(ossService).deleteFile("knowledge/kb_30/guide.md");
+
+        // Callback failure inside single transaction should also clean up OSS object and roll back
+        when(documentRepository.save(any(KnowledgeDocument.class))).thenAnswer(inv -> {
+            KnowledgeDocument doc = inv.getArgument(0);
+            doc.setId(889L);
+            return Mono.just(doc);
+        });
+        when(documentIngestionService.startIngestion(889L, 30L, "auto", true))
+                .thenReturn(Mono.just(new DocumentIngestionTaskDto(889L, 30L, "START", "PARSE", "auto", true, java.time.LocalDateTime.now())));
+        when(runRepo.findByDocumentIdAndGeneration(889L, 1L)).thenReturn(Mono.empty());
+        when(runRepo.findFirstByDocumentIdAndStatusInOrderByGenerationDesc(eq(889L), any())).thenReturn(Mono.empty());
+
+        StepVerifier.create(m3Service.createMarkdownDocumentTransactional(
+                        30L, "排障指南", "# 方案\n重建索引", 42L, false, true,
+                        created -> Mono.error(new RuntimeException("publication insert failed"))))
+                .expectErrorMessage("publication insert failed")
+                .verify();
+
+        verify(ossService, org.mockito.Mockito.times(2)).deleteFile("knowledge/kb_30/guide.md");
+
+        // Pre-insert transaction guard failure (e.g. locked KB scope changed during upload) aborts before doc save and cleans OSS
+        org.mockito.Mockito.reset(documentRepository, documentIngestionService);
+        StepVerifier.create(m3Service.createMarkdownDocumentTransactional(
+                        30L, "排障指南", "# 方案\n重建索引", 42L, false, true,
+                        () -> Mono.error(new IllegalStateException("locked scope changed")),
+                        created -> Mono.just(created)))
+                .expectErrorMessage("locked scope changed")
+                .verify();
+
+        verify(documentRepository, never()).save(any(KnowledgeDocument.class));
+        verify(documentIngestionService, never()).startIngestion(anyLong(), anyLong(), any(), any());
+        verify(ossService, org.mockito.Mockito.times(3)).deleteFile("knowledge/kb_30/guide.md");
+    }
+
+    @Test
+    void getDocumentIngestionLifecycle_requiresActiveVersionBeforeReportingActive() {
+        DocumentVersionRepository versionRepo = org.mockito.Mockito.mock(DocumentVersionRepository.class);
+        IngestionRunRepository runRepo = org.mockito.Mockito.mock(IngestionRunRepository.class);
+        DocumentServiceImpl m3Service = new DocumentServiceImpl(
+                documentRepository, knowledgeBaseService, ossService, documentIngestionService,
+                userRepository, knowledgeCleanupCommands, documentUploadValidator, transactionalOperator,
+                versionRepo, runRepo);
+
+        // Case 1: run COMPLETED but no ACTIVE version yet -> still INGESTING
+        IngestionRunRow completedRun = new IngestionRunRow();
+        completedRun.setId("run-1");
+        completedRun.setVersionId(10L);
+        completedRun.setGeneration(1L);
+        completedRun.setStatus("COMPLETED");
+        when(versionRepo.findFirstByDocumentIdAndActivationStatusOrderByGenerationDesc(500L, "ACTIVE"))
+                .thenReturn(Mono.empty());
+        when(versionRepo.findById(10L)).thenReturn(Mono.empty());
+        when(runRepo.findFirstByDocumentIdAndStatusInOrderByGenerationDesc(eq(500L), any()))
+                .thenReturn(Mono.just(completedRun));
+
+        StepVerifier.create(m3Service.getDocumentIngestionLifecycle(500L, 10L, "run-1"))
+                .assertNext(lc -> org.junit.jupiter.api.Assertions.assertEquals("INGESTING", lc.status()))
+                .verifyComplete();
+
+        // Case 2: ACTIVE version present -> ACTIVE
+        DocumentVersionRow activeVersion = new DocumentVersionRow();
+        activeVersion.setId(10L);
+        activeVersion.setGeneration(1L);
+        activeVersion.setActivationStatus("ACTIVE");
+        when(versionRepo.findFirstByDocumentIdAndActivationStatusOrderByGenerationDesc(500L, "ACTIVE"))
+                .thenReturn(Mono.just(activeVersion));
+
+        StepVerifier.create(m3Service.getDocumentIngestionLifecycle(500L, 10L, "run-1"))
+                .assertNext(lc -> {
+                    org.junit.jupiter.api.Assertions.assertEquals("ACTIVE", lc.status());
+                    org.junit.jupiter.api.Assertions.assertEquals(10L, lc.activeVersionId());
+                })
+                .verifyComplete();
+
+        // Case 3: FAILED run with no ACTIVE version -> FAILED with error message
+        IngestionRunRow failedRun = new IngestionRunRow();
+        failedRun.setId("run-fail");
+        failedRun.setVersionId(11L);
+        failedRun.setGeneration(1L);
+        failedRun.setStatus("FAILED");
+        failedRun.setErrorMessage("Embedding API timeout");
+        when(versionRepo.findFirstByDocumentIdAndActivationStatusOrderByGenerationDesc(501L, "ACTIVE"))
+                .thenReturn(Mono.empty());
+        when(runRepo.findFirstByDocumentIdAndStatusInOrderByGenerationDesc(eq(501L), any()))
+                .thenReturn(Mono.just(failedRun));
+
+        StepVerifier.create(m3Service.getDocumentIngestionLifecycle(501L, null, "run-fail"))
+                .assertNext(lc -> {
+                    org.junit.jupiter.api.Assertions.assertEquals("FAILED", lc.status());
+                    org.junit.jupiter.api.Assertions.assertEquals("Embedding API timeout", lc.errorMessage());
                 })
                 .verifyComplete();
     }

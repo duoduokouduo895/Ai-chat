@@ -83,9 +83,18 @@ public class KnowledgeDocumentUploadFacade {
                                     filePart.filename().length(), knowledgeBaseId, parseMode);
 
                             return accessContextResolver.requireAdmin(authentication)
-                                    .then(accessContextResolver.resolveAdminUploaderId(knowledgeBaseId, uploaderId))
-                                    .flatMap(validUploaderId -> uploadStagedFile(filePart, knowledgeBaseId, parseMode,
-                                            enableVectorization, validUploaderId, true));
+                                    .then(accessContextResolver.resolve(authentication))
+                                    .flatMap(access -> {
+                                        Mono<Void> writeGuard = access.isRecoveryAdmin()
+                                                ? Mono.empty()
+                                                : accessContextResolver.requireKnowledgeBaseWriteAccess(
+                                                        knowledgeBaseId, access.userId(), false, access.isMaintainer());
+                                        return writeGuard
+                                                .then(Mono.defer(() -> accessContextResolver.resolveAdminUploaderId(knowledgeBaseId, uploaderId)))
+                                                .flatMap(validUploaderId -> uploadStagedFile(
+                                                        filePart, knowledgeBaseId, parseMode, enableVectorization,
+                                                        validUploaderId, access.isRecoveryAdmin(), access.isMaintainer()));
+                                    });
                         }))
                 .onErrorMap(NumberFormatException.class,
                         error -> new IllegalArgumentException("知识库ID或上传用户ID格式错误"));

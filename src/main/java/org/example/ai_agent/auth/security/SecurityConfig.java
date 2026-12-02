@@ -89,17 +89,17 @@ public class SecurityConfig {
                 corsAllowedOrigins, prometheusAuthEnabled, prometheusUsername, prometheusPassword);
     }
 
-    SecurityConfig(JwtUtil jwtUtil,
-                   UserRepository userRepository,
-                   AdminUserRepository adminUserRepository,
-                   TicketService ticketService,
-                   ReactiveStringRedisTemplate redisTemplate,
-                   TeamRoleService teamRoleService,
-                   AuthPolicyProperties authPolicyProperties,
-                   String corsAllowedOrigins,
-                   boolean prometheusAuthEnabled,
-                   String prometheusUsername,
-                   String prometheusPassword) {
+    public SecurityConfig(JwtUtil jwtUtil,
+                          UserRepository userRepository,
+                          AdminUserRepository adminUserRepository,
+                          TicketService ticketService,
+                          ReactiveStringRedisTemplate redisTemplate,
+                          TeamRoleService teamRoleService,
+                          AuthPolicyProperties authPolicyProperties,
+                          String corsAllowedOrigins,
+                          boolean prometheusAuthEnabled,
+                          String prometheusUsername,
+                          String prometheusPassword) {
         this.jwtUtil = jwtUtil;
         this.userRepository = userRepository;
         this.adminUserRepository = adminUserRepository;
