@@ -278,7 +278,7 @@ const activeConversationTitle = computed(() => {
 
 const refreshQueueCount = async () => {
   const roles = currentUser.value?.roles || [];
-  if (!isLoggedIn.value || isGuest.value || (!roles.includes('MAINTAINER') && !roles.includes('ADMIN'))) {
+  if (!isLoggedIn.value || isGuest.value || !roles.includes('MAINTAINER')) {
     pendingQueueCount.value = 0;
     return;
   }

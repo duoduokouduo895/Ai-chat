@@ -74,7 +74,7 @@
 </template>
 
 <script setup>
-import { reactive, ref, watch } from 'vue';
+import { onBeforeUnmount, reactive, ref, watch } from 'vue';
 import ticketApiService from '@/services/ticketApi.js';
 import { getApiErrorMessage } from '@/services/apiErrorService.js';
 
@@ -93,6 +93,8 @@ const submitError = ref('');
 const existingTicketId = ref(null);
 const existingTicketNo = ref('');
 const citations = ref([]);
+let draftRequestSeq = 0;
+let submitRequestSeq = 0;
 
 const form = reactive({
   title: '',
@@ -113,15 +115,33 @@ const resetState = () => {
   form.triedSteps = '';
 };
 
+const isCurrentDraftRequest = (seq, expectedTurnId, expectedConversationId) => (
+  seq === draftRequestSeq
+  && props.visible
+  && props.sourceTurnId === expectedTurnId
+  && props.conversationId === expectedConversationId
+);
+
+const isCurrentSubmitRequest = (seq, expectedTurnId, expectedConversationId) => (
+  seq === submitRequestSeq
+  && props.visible
+  && props.sourceTurnId === expectedTurnId
+  && props.conversationId === expectedConversationId
+);
+
 const loadDraft = async () => {
+  const seq = ++draftRequestSeq;
+  const expectedTurnId = props.sourceTurnId;
+  const expectedConversationId = props.conversationId;
   resetState();
-  if (!props.sourceTurnId) return;
+  if (!expectedTurnId) return;
   loadingDraft.value = true;
   try {
     const draft = await ticketApiService.buildDraftFromTurn(
-      props.conversationId ? Number(props.conversationId) : null,
-      props.sourceTurnId
+      expectedConversationId ? Number(expectedConversationId) : null,
+      expectedTurnId
     );
+    if (!isCurrentDraftRequest(seq, expectedTurnId, expectedConversationId)) return;
     form.title = draft.title || '';
     form.description = draft.description || '';
     form.triedSteps = draft.triedSteps || '';
@@ -129,17 +149,29 @@ const loadDraft = async () => {
     existingTicketId.value = draft.existingTicketId || null;
     existingTicketNo.value = draft.existingTicketNo || '';
   } catch (error) {
+    if (!isCurrentDraftRequest(seq, expectedTurnId, expectedConversationId)) return;
     draftError.value = getApiErrorMessage(error, '无法加载该轮草稿，请稍后重试。');
   } finally {
-    loadingDraft.value = false;
+    if (seq === draftRequestSeq) {
+      loadingDraft.value = false;
+    }
   }
 };
 
 watch(() => [props.visible, props.sourceTurnId, props.conversationId], ([visible]) => {
+  submitRequestSeq += 1;
   if (visible) {
     loadDraft();
+  } else {
+    draftRequestSeq += 1;
+    resetState();
   }
 }, { immediate: true });
+
+onBeforeUnmount(() => {
+  draftRequestSeq += 1;
+  submitRequestSeq += 1;
+});
 
 const formatCitationStatus = (status) => {
   if (status === 'AVAILABLE') return '有效引用';
@@ -148,7 +180,10 @@ const formatCitationStatus = (status) => {
 };
 
 const submitTicket = async () => {
-  if (!form.title || !form.description || submitting.value) return;
+  if (loadingDraft.value || draftError.value || !form.title || !form.description || submitting.value) return;
+  const seq = ++submitRequestSeq;
+  const expectedTurnId = props.sourceTurnId;
+  const expectedConversationId = props.conversationId;
   submitting.value = true;
   submitError.value = '';
   try {
@@ -157,18 +192,22 @@ const submitTicket = async () => {
       description: form.description,
       triedSteps: form.triedSteps
     };
-    if (props.sourceTurnId) {
-      payload.sourceTurnId = props.sourceTurnId;
-      if (props.conversationId) {
-        payload.sourceConversationId = Number(props.conversationId);
+    if (expectedTurnId) {
+      payload.sourceTurnId = expectedTurnId;
+      if (expectedConversationId) {
+        payload.sourceConversationId = Number(expectedConversationId);
       }
     }
     const created = await ticketApiService.createTicket(payload);
+    if (!isCurrentSubmitRequest(seq, expectedTurnId, expectedConversationId)) return;
     emit('created', created);
   } catch (error) {
+    if (!isCurrentSubmitRequest(seq, expectedTurnId, expectedConversationId)) return;
     submitError.value = getApiErrorMessage(error, '工单提交失败，请重试。');
   } finally {
-    submitting.value = false;
+    if (seq === submitRequestSeq) {
+      submitting.value = false;
+    }
   }
 };
 </script>

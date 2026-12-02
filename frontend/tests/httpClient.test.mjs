@@ -95,6 +95,13 @@ const pending = client.get('/slow', { timeout: 0, signal: controller.signal });
 controller.abort();
 await assert.rejects(pending, (error) => error.code === 'ERR_CANCELED');
 
+// timeout: 0 显式关闭总超时（用于鉴权文件下载）
+nextResponse = () => new Promise((resolve) => {
+  setTimeout(() => resolve(new Response('slow-binary', { status: 200 })), 80);
+});
+const slowBlob = await client.get('/knowledge/documents/9/download', { responseType: 'blob', timeout: 0 });
+assert.equal(await slowBlob.data.text(), 'slow-binary');
+
 // 上传进度：改用 XHR 并转发进度事件与响应头
 class FakeXHR {
   constructor() { this.headers = {}; this.upload = {}; FakeXHR.last = this; }

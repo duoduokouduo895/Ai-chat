@@ -56,8 +56,8 @@
               </span>
             </td>
             <td class="col-index">
-              <span class="status-badge" :class="doc.isEmbedded ? 'status-success' : 'status-warning'">
-                {{ doc.isEmbedded ? '已可检索' : '入库中' }}
+              <span class="status-badge" :class="getEmbeddingStatus(doc).className">
+                {{ getEmbeddingStatus(doc).label }}
               </span>
             </td>
             <td class="col-actions">
@@ -69,7 +69,7 @@
                   <app-icon icon="download" aria-hidden="true" />
                 </button>
                 <button
-                  v-if="canManage"
+                  v-if="canDelete"
                   type="button"
                   class="tbl-icon-btn danger"
                   title="删除"
@@ -92,14 +92,15 @@
 
 <script setup>
 import StateBlock from '../common/StateBlock.vue';
-import { formatDateTime, formatFileSize, getFileIcon, getParseStatus } from '@/utils/knowledgeDisplay.js';
+import { formatDateTime, formatFileSize, getEmbeddingStatus, getFileIcon, getParseStatus } from '@/utils/knowledgeDisplay.js';
 
 defineProps({
   documents: { type: Array, default: () => [] },
   totalCount: { type: Number, default: 0 },
   loading: { type: Boolean, default: false },
   error: { type: String, default: '' },
-  canManage: { type: Boolean, default: false }
+  canManage: { type: Boolean, default: false },
+  canDelete: { type: Boolean, default: false }
 });
 
 defineEmits(['upload', 'refresh', 'view', 'download', 'delete']);

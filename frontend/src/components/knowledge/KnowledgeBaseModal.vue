@@ -72,7 +72,7 @@
                 </span>
               </span>
             </label>
-            <label v-if="isMaintainer" class="radio-item">
+            <label class="radio-item">
               <input
                 v-model="formData.visibilityScope"
                 type="radio"
@@ -86,7 +86,7 @@
                 </span>
               </span>
             </label>
-            <label v-if="isMaintainer" class="radio-item">
+            <label v-if="isMaintainer || formData.visibilityScope === 'MAINTAINER_ONLY'" class="radio-item">
               <input
                 v-model="formData.visibilityScope"
                 type="radio"

@@ -15,7 +15,6 @@
           retired: source.status === 'VERSION_RETIRED',
           unavailable: !source.available && source.status !== 'VERSION_RETIRED'
         }"
-        :disabled="!source.available && source.status !== 'VERSION_RETIRED'"
         @click="$emit('inspect-source', { sources: retrieval.sources, index: index + 1 })"
       >
         <span class="chip-idx mono-num">[{{ String(index + 1).padStart(2, '0') }}]</span>
@@ -87,8 +86,7 @@ defineEmits(['inspect-source']);
 
 .source-chip.unavailable {
   color: var(--text-muted);
-  cursor: not-allowed;
-  opacity: 0.6;
+  opacity: 0.72;
 }
 
 .chip-idx {

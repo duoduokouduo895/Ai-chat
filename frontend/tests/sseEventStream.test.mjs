@@ -63,6 +63,24 @@ const responseFromChunks = (chunks) => ({
 }
 
 {
+  const messages = [];
+  const completions = [];
+  await readSseEventStream(responseFromChunks([
+    'event: metadata\ndata: {"protocolVersion":2}\n\n',
+    'event: message\ndata: {"type":"complete","turnId":"example"}\n\n',
+    'event: message\ndata: [DONE]\n\n',
+    'event: message\ndata: 后续正文\n\n',
+    'id: real-turn-id\n',
+    'event: complete\ndata: [DONE]\n\n'
+  ]), {
+    onMessage: (data) => messages.push(data),
+    onComplete: (data) => completions.push(data.turnId)
+  });
+  assert.deepEqual(messages, ['{"type":"complete","turnId":"example"}', '[DONE]', '后续正文']);
+  assert.deepEqual(completions, ['real-turn-id']);
+}
+
+{
   await assert.rejects(() => readSseEventStream(responseFromChunks([
     'event: metadata\ndata: {"protocolVersion":2}\n\n',
     'data: 未确认的回答\n\n'

@@ -11,10 +11,10 @@
         <span v-if="!canManage" class="readonly-hint">只读</span>
       </div>
     </button>
-    <div v-if="canManage" class="knowledge-row-actions">
-      <button type="button" :aria-label="`上传文档到 ${knowledgeBase.name}`" @click="$emit('upload-document', knowledgeBase.id)">上传</button>
-      <button type="button" :aria-label="`编辑知识库 ${knowledgeBase.name}`" @click="$emit('edit', knowledgeBase)">编辑</button>
-      <button type="button" class="danger" :aria-label="`删除知识库 ${knowledgeBase.name}`" @click="$emit('delete', knowledgeBase)">删除</button>
+    <div v-if="canManage || canDelete" class="knowledge-row-actions">
+      <button v-if="canManage" type="button" :aria-label="`上传文档到 ${knowledgeBase.name}`" @click="$emit('upload-document', knowledgeBase.id)">上传</button>
+      <button v-if="canManage" type="button" :aria-label="`编辑知识库 ${knowledgeBase.name}`" @click="$emit('edit', knowledgeBase)">编辑</button>
+      <button v-if="canDelete" type="button" class="danger" :aria-label="`删除知识库 ${knowledgeBase.name}`" @click="$emit('delete', knowledgeBase)">删除</button>
     </div>
   </article>
 </template>
@@ -25,7 +25,8 @@ import { computed } from 'vue';
 const props = defineProps({
   knowledgeBase: { type: Object, required: true },
   selected: { type: Boolean, default: false },
-  canManage: { type: Boolean, default: false }
+  canManage: { type: Boolean, default: false },
+  canDelete: { type: Boolean, default: false }
 });
 
 defineEmits(['select', 'edit', 'delete', 'upload-document']);

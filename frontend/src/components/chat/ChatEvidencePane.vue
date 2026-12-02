@@ -27,18 +27,18 @@
           class="evidence-source-row"
           :class="{
             active: activeIndex === idx + 1,
-            disabled: !src.available && src.status !== 'VERSION_RETIRED'
+            disabled: !isSourceReadable(src)
           }"
         >
           <button
             type="button"
             class="evidence-source-btn"
-            :disabled="!src.available && src.status !== 'VERSION_RETIRED'"
+            :class="{ unavailable: !isSourceReadable(src) }"
             @click="selectSource(src, idx + 1)"
           >
             <span class="src-idx mono-num">[{{ String(idx + 1).padStart(2, '0') }}]</span>
             <span class="src-info">
-              <strong class="src-name">{{ src.available || src.status === 'VERSION_RETIRED' ? (src.documentTitle || '未命名文档') : '来源不可用' }}</strong>
+              <strong class="src-name">{{ isSourceReadable(src) ? (src.documentTitle || '未命名文档') : '来源不可用' }}</strong>
               <span v-if="src.knowledgeBaseName" class="src-kb">
                 {{ src.knowledgeBaseName }}<template v-if="src.status === 'VERSION_RETIRED'"> · 旧版本</template>
               </span>
@@ -86,10 +86,11 @@ import { loadMarkdownRenderer, markdownRenderer } from '@/utils/loadMarkdownRend
 const props = defineProps({
   visible: { type: Boolean, default: false },
   sources: { type: Array, default: () => [] },
-  selectedSourceIndex: { type: Number, default: null }
+  selectedSourceIndex: { type: Number, default: null },
+  inspectToken: { type: Number, default: 0 }
 });
 
-defineEmits(['close']);
+const emit = defineEmits(['close', 'select-source']);
 
 const activeIndex = ref(null);
 const activeDoc = ref(null);
@@ -114,8 +115,27 @@ const renderedMarkdownHtml = computed(() => {
   }
 });
 
-const selectSource = async (src, index) => {
-  if (!src || (!src.available && src.status !== 'VERSION_RETIRED')) return;
+const UNAVAILABLE_SOURCE_MESSAGE = '来源暂不可用，文档可能已移除或权限已变更。';
+
+const isSourceReadable = (src) => Boolean(src && (src.available || src.status === 'VERSION_RETIRED'));
+
+const clearReader = ({ index = null, message = '' } = {}) => {
+  loadSeq += 1;
+  loading.value = false;
+  activeIndex.value = index;
+  activeDoc.value = null;
+  content.value = '';
+  error.value = message;
+};
+
+const selectSource = async (src, index, { notifyParent = true } = {}) => {
+  if (notifyParent && index != null && index !== props.selectedSourceIndex) {
+    emit('select-source', index);
+  }
+  if (!isSourceReadable(src)) {
+    clearReader({ index, message: UNAVAILABLE_SOURCE_MESSAGE });
+    return;
+  }
   const seq = ++loadSeq;
   activeIndex.value = index;
   error.value = '';
@@ -136,7 +156,8 @@ const selectSource = async (src, index) => {
   } catch {
     if (seq !== loadSeq) return;
     activeDoc.value = null;
-    error.value = '来源暂不可用，文档可能已移除或权限已变更。';
+    content.value = '';
+    error.value = UNAVAILABLE_SOURCE_MESSAGE;
   } finally {
     if (seq === loadSeq) loading.value = false;
   }
@@ -153,15 +174,27 @@ const downloadActiveDoc = async () => {
 };
 
 watch(
-  () => [props.visible, props.selectedSourceIndex, props.sources],
-  ([visible, idx, sources]) => {
-    if (!visible || !sources?.length) return;
+  () => [props.visible, props.selectedSourceIndex, props.sources, props.inspectToken],
+  ([visible, idx, sources], prev) => {
+    const sourcesChanged = sources !== prev?.[2];
+    if (!sources?.length) {
+      clearReader();
+      return;
+    }
+    if (!visible) {
+      if (sourcesChanged) {
+        clearReader();
+      }
+      return;
+    }
     const targetIdx = idx && idx >= 1 && idx <= sources.length ? idx : 1;
     const src = sources[targetIdx - 1];
-    if (src && (src.available || src.status === 'VERSION_RETIRED')) {
-      if (activeIndex.value !== targetIdx || activeDoc.value?.id !== src.documentId) {
-        selectSource(src, targetIdx);
-      }
+    if (!isSourceReadable(src)) {
+      clearReader({ index: targetIdx, message: UNAVAILABLE_SOURCE_MESSAGE });
+      return;
+    }
+    if (sourcesChanged || activeIndex.value !== targetIdx || activeDoc.value?.id !== src.documentId || error.value) {
+      selectSource(src, targetIdx, { notifyParent: false });
     }
   },
   { immediate: true }
@@ -288,9 +321,9 @@ watch(
   color: var(--text-strong);
 }
 
-.evidence-source-btn:disabled {
-  cursor: not-allowed;
-  opacity: 0.55;
+.evidence-source-btn.unavailable {
+  color: var(--text-muted);
+  opacity: 0.72;
 }
 
 .src-idx {

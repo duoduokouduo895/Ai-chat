@@ -6,10 +6,10 @@
         <header class="queue-header">
           <div class="queue-title-row">
             <h2>工单</h2>
-            <span class="queue-total-pill mono-num">{{ items.length }}</span>
+            <span class="queue-total-pill mono-num">{{ totalCount > 0 ? totalCount : items.length }}</span>
           </div>
           <div class="queue-header-actions">
-            <button type="button" class="icon-btn" title="刷新" aria-label="刷新工单列表" @click="loadList">
+            <button type="button" class="icon-btn" title="刷新" aria-label="刷新工单列表" @click="loadList()">
               <app-icon icon="rotate-right" aria-hidden="true" />
             </button>
             <button type="button" class="btn-base btn-primary btn-sm" @click="openManualCreate">
@@ -36,7 +36,7 @@
         </div>
 
         <div v-if="scope !== 'queue'" class="queue-filter-bar">
-          <select v-model="statusFilter" class="filter-select-sm" aria-label="按状态筛选" @change="loadList">
+          <select v-model="statusFilter" class="filter-select-sm" aria-label="按状态筛选" @change="handleStatusFilterChange">
             <option value="">全部状态</option>
             <option value="OPEN">待接单</option>
             <option value="IN_PROGRESS">处理中</option>
@@ -46,8 +46,8 @@
         </div>
 
         <div class="queue-scroll custom-scroll">
-          <div v-if="loadingList" class="panel-state">加载中…</div>
-          <div v-else-if="listError" class="panel-error">{{ listError }}</div>
+          <div v-if="loadingList && items.length === 0" class="panel-state">加载中…</div>
+          <div v-else-if="listError && items.length === 0" class="panel-error">{{ listError }}</div>
           <div v-else-if="items.length === 0" class="panel-state">暂无工单</div>
 
           <button
@@ -81,6 +81,18 @@
               </div>
             </div>
           </button>
+
+          <div v-if="listError && items.length > 0" class="panel-error">{{ listError }}</div>
+          <div v-if="!loadingList && hasMore" class="queue-load-more">
+            <button
+              type="button"
+              class="btn-base btn-outline btn-sm load-more-btn"
+              :disabled="loadingMore"
+              @click="loadMoreList"
+            >
+              {{ loadingMore ? '加载中…' : `加载更多（${items.length}/${totalCount}）` }}
+            </button>
+          </div>
         </div>
       </aside>
 
@@ -536,16 +548,26 @@ const lifecycleSteps = [
   { key: 'CLOSED', code: '04', label: '已关闭' }
 ];
 
+const PAGE_SIZE = 50;
 const currentUserId = ref(null);
 const isMaintainer = ref(false);
 const scope = ref('mine');
 const statusFilter = ref('');
 const items = ref([]);
+const currentPage = ref(0);
+const totalCount = ref(0);
+const hasNextPage = ref(false);
+const loadedQueryKey = ref('');
 const queueTotal = ref(0);
 const loadingList = ref(false);
+const loadingMore = ref(false);
 const listError = ref('');
 const mobileDetailOpen = ref(false);
 const inspectorTab = ref('details');
+let listRequestSeq = 0;
+
+const currentQueryKey = computed(() => `${scope.value}::${scope.value === 'queue' ? '' : statusFilter.value}`);
+const hasMore = computed(() => hasNextPage.value && loadedQueryKey.value === currentQueryKey.value);
 
 const selectedTicket = ref(null);
 const loadingDetail = ref(false);
@@ -670,13 +692,15 @@ const timelineEntries = computed(() => {
     });
   }
   for (const ev of detail.events || []) {
+    const operatorId = ev.operatorId ?? ev.actorId ?? null;
+    const operatorName = ev.operatorName || ev.actorName || (operatorId != null ? `#${operatorId}` : '系统');
     list.push({
       key: `e-${ev.id}`,
       kind: 'event',
       createdAt: ev.createdAt,
       sortTs: ev.createdAt ? new Date(ev.createdAt).getTime() : 0,
       eventType: ev.eventType,
-      actorName: ev.actorName || (ev.actorId ? `#${ev.actorId}` : '系统'),
+      actorName: operatorName,
       note: ev.note || ''
     });
   }
@@ -766,11 +790,15 @@ const eventLabel = (type) => ({
   CREATED: '创建了工单',
   CLAIMED: '接手处理',
   TAKEN_OVER: '接管了工单',
+  COMMENTED: '添加了回复',
+  MARKED_PENDING_CONFIRMATION: '提交待确认',
+  CONFIRMED_CLOSED: '确认关闭',
+  REOPENED_BY_REQUESTER: '退回处理中',
+  KNOWLEDGE_PUBLISHED: '发布了知识条目',
   MARKED_PENDING: '提交待确认',
   PENDING_CONFIRMATION: '提交待确认',
   REOPENED: '退回处理中',
-  CLOSED: '确认关闭',
-  KNOWLEDGE_PUBLISHED: '发布了知识条目'
+  CLOSED: '确认关闭'
 }[type] || type);
 
 const citationStatusLabel = (status) => ({
@@ -856,25 +884,82 @@ const loadProfile = async () => {
   }
 };
 
-const loadList = async () => {
-  loadingList.value = true;
+const resetListState = () => {
+  items.value = [];
+  currentPage.value = 0;
+  totalCount.value = 0;
+  hasNextPage.value = false;
+  loadedQueryKey.value = '';
+  listError.value = '';
+};
+
+const loadList = async ({ append = false } = {}) => {
+  const reqScope = scope.value;
+  const reqStatus = reqScope === 'queue' ? '' : statusFilter.value;
+  const reqQueryKey = `${reqScope}::${reqStatus}`;
+  if (append && loadedQueryKey.value !== reqQueryKey) {
+    return;
+  }
+  if (!append && loadedQueryKey.value !== reqQueryKey) {
+    resetListState();
+  }
+
+  const reqSeq = ++listRequestSeq;
+  const targetPage = append ? currentPage.value + 1 : 0;
+
+  if (append) {
+    loadingMore.value = true;
+  } else {
+    loadingList.value = true;
+    loadingMore.value = false;
+  }
   listError.value = '';
   try {
     const page = await ticketApiService.listTickets({
-      scope: scope.value,
-      status: scope.value === 'queue' ? '' : statusFilter.value,
-      page: 0,
-      size: 50
+      scope: reqScope,
+      status: reqStatus,
+      page: targetPage,
+      size: PAGE_SIZE
     });
-    items.value = Array.isArray(page.items) ? page.items : [];
-    if (scope.value === 'queue') {
-      queueTotal.value = Number(page.total ?? items.value.length);
+    if (reqSeq !== listRequestSeq) return;
+    const fetched = Array.isArray(page.items) ? page.items : [];
+    const resolvedPage = Number(page.page ?? targetPage);
+    const resolvedSize = Number(page.size || PAGE_SIZE);
+    const resolvedTotal = Number(page.total ?? (append ? items.value.length + fetched.length : fetched.length));
+    if (append) {
+      const seenIds = new Set(items.value.map((item) => item.id));
+      const merged = [...items.value];
+      for (const item of fetched) {
+        if (!seenIds.has(item.id)) {
+          seenIds.add(item.id);
+          merged.push(item);
+        }
+      }
+      items.value = merged;
+    } else {
+      items.value = fetched;
+    }
+    currentPage.value = resolvedPage;
+    totalCount.value = resolvedTotal;
+    loadedQueryKey.value = reqQueryKey;
+    hasNextPage.value = fetched.length > 0 && (resolvedPage + 1) * resolvedSize < resolvedTotal;
+    if (reqScope === 'queue') {
+      queueTotal.value = resolvedTotal;
     }
   } catch (error) {
+    if (reqSeq !== listRequestSeq) return;
     listError.value = getApiErrorMessage(error, '加载工单列表失败');
   } finally {
-    loadingList.value = false;
+    if (reqSeq === listRequestSeq) {
+      loadingList.value = false;
+      loadingMore.value = false;
+    }
   }
+};
+
+const loadMoreList = () => {
+  if (loadingList.value || loadingMore.value || !hasMore.value) return;
+  loadList({ append: true });
 };
 
 const loadPublications = async (ticketId, requestSeq = openRequestSeq) => {
@@ -971,6 +1056,12 @@ const selectQueueTicket = (id) => {
 
 const selectScope = (nextScope) => {
   scope.value = nextScope;
+  resetListState();
+  loadList();
+};
+
+const handleStatusFilterChange = () => {
+  resetListState();
   loadList();
 };
 
@@ -1273,6 +1364,18 @@ onMounted(async () => {
 
 .queue-row.active {
   background: var(--surface-3);
+}
+
+.queue-load-more {
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  justify-content: center;
+  padding: 10px 12px 14px;
+}
+
+.load-more-btn {
+  justify-content: center;
+  width: 100%;
 }
 
 .row-avatar {

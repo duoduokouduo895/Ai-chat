@@ -170,9 +170,13 @@ export const knowledgeApiService = {
     return apiClient.get(`/knowledge/documents/${id}`)
   },
 
-  // 下载文档
-  async downloadDocument(id) {
-    return apiClient.get(`/knowledge/documents/${id}/download`, { responseType: 'blob' })
+  // 下载文档（大文件或慢速传输可能超过普通接口 10s 超时，显式关闭总超时）
+  async downloadDocument(id, config = {}) {
+    return apiClient.get(`/knowledge/documents/${id}/download`, {
+      responseType: 'blob',
+      timeout: 0,
+      ...config
+    })
   },
 
   async triggerDocumentDownload(doc) {

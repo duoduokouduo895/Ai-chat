@@ -63,6 +63,7 @@
       :loading="documentsLoading"
       :error="documentsError"
       :can-manage="canManage"
+      :can-delete="canDelete"
       @upload="$emit('upload-document', knowledgeBase.id)"
       @refresh="$emit('refresh-documents', knowledgeBase.id)"
       @view="viewDocument"
@@ -96,7 +97,8 @@ const props = defineProps({
   documents: { type: Array, default: () => [] },
   documentsLoading: { type: Boolean, default: false },
   documentsError: { type: String, default: '' },
-  canManage: { type: Boolean, default: false }
+  canManage: { type: Boolean, default: false },
+  canDelete: { type: Boolean, default: false }
 });
 
 defineEmits(['upload-document', 'delete-document', 'refresh-documents']);

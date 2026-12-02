@@ -48,6 +48,7 @@
                 :knowledge-base="knowledgeBase"
                 :selected="selectedKB?.id === knowledgeBase.id"
                 :can-manage="canManageKb(knowledgeBase)"
+                :can-delete="canDeleteKb(knowledgeBase)"
                 @select="selectKnowledgeBase"
                 @edit="editKnowledgeBase"
                 @delete="deleteKnowledgeBase"
@@ -71,6 +72,7 @@
           :documents-loading="documentsLoading"
           :documents-error="documentsError"
           :can-manage="canManageKb(selectedKB)"
+          :can-delete="canDeleteKb(selectedKB)"
           @upload-document="openUploadModal"
           @delete-document="deleteDocument"
           @refresh-documents="loadDocuments"
@@ -112,6 +114,7 @@ import DocumentUploadModal from '../modal/DocumentUploadModal.vue';
 import KnowledgeBaseCard from './KnowledgeBaseCard.vue';
 import KnowledgeBaseDetail from './KnowledgeBaseDetail.vue';
 import KnowledgeBaseModal from './KnowledgeBaseModal.vue';
+import { canDeleteKnowledgeBase, canManageKnowledgeBase, normalizeKnowledgeScope } from '@/utils/knowledgeDisplay.js';
 
 const props = defineProps({
   currentUser: { type: Object, default: null }
@@ -122,10 +125,9 @@ defineEmits(['close']);
 const fallbackProfile = ref(null);
 
 const effectiveUser = computed(() => props.currentUser || fallbackProfile.value);
-const currentUserId = computed(() => effectiveUser.value?.userId ?? effectiveUser.value?.id ?? null);
 const isMaintainer = computed(() => {
   const roles = effectiveUser.value?.roles || [];
-  return roles.includes('MAINTAINER') || roles.includes('ADMIN');
+  return roles.includes('MAINTAINER');
 });
 
 const {
@@ -155,19 +157,8 @@ const {
   uploadTargetKBId
 } = useKnowledgeWorkspace();
 
-const normalizeScope = (kb) => {
-  if (kb?.visibilityScope) return String(kb.visibilityScope).toUpperCase();
-  return kb?.isPublic ? 'TEAM_ALL' : 'PRIVATE';
-};
-
-const canManageKb = (kb) => {
-  if (!kb) return false;
-  const scope = normalizeScope(kb);
-  if (scope === 'TEAM_ALL' || scope === 'MAINTAINER_ONLY') {
-    return isMaintainer.value;
-  }
-  return Boolean(currentUserId.value && Number(kb.creatorId) === Number(currentUserId.value));
-};
+const canManageKb = (kb) => canManageKnowledgeBase(kb, effectiveUser.value);
+const canDeleteKb = (kb) => canDeleteKnowledgeBase(kb, effectiveUser.value);
 
 const SCOPE_META = [
   { scope: 'TEAM_ALL', label: '团队手册', pillClass: 'scope-team' },
@@ -178,7 +169,7 @@ const SCOPE_META = [
 const groupedKnowledgeBases = computed(() => {
   const buckets = { TEAM_ALL: [], MAINTAINER_ONLY: [], PRIVATE: [] };
   for (const kb of knowledgeBases.value) {
-    const scope = normalizeScope(kb);
+    const scope = normalizeKnowledgeScope(kb);
     if (buckets[scope]) buckets[scope].push(kb);
     else buckets.PRIVATE.push(kb);
   }

@@ -86,7 +86,7 @@ const emit = defineEmits(['close', 'switch-view', 'new-conversation', 'open-conv
 
 const roles = computed(() => props.currentUser?.roles || []);
 const isAdmin = computed(() => roles.value.includes('ADMIN'));
-const isMaintainer = computed(() => roles.value.includes('MAINTAINER') || isAdmin.value);
+const isMaintainer = computed(() => roles.value.includes('MAINTAINER'));
 const roleLabel = computed(() => (isAdmin.value ? '管理员' : isMaintainer.value ? '维护者' : '成员'));
 
 const items = computed(() => {

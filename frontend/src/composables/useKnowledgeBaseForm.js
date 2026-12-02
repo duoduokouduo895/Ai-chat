@@ -1,6 +1,7 @@
 import { computed, reactive, ref, watch } from 'vue';
 import { notify } from '@/services/feedback.mjs';
 import { getApiErrorMessage } from '@/services/apiErrorService.js';
+import { normalizeKnowledgeScope } from '@/utils/knowledgeDisplay.js';
 
 const defaultFormData = () => ({
   name: '',
@@ -14,7 +15,7 @@ const defaultFormData = () => ({
 });
 
 const toFormData = (knowledgeBase) => {
-  const scope = knowledgeBase?.visibilityScope || (knowledgeBase?.isPublic ? 'TEAM_ALL' : 'PRIVATE');
+  const scope = normalizeKnowledgeScope(knowledgeBase);
   return {
     name: knowledgeBase?.name || '',
     description: knowledgeBase?.description || '',

@@ -116,6 +116,8 @@
       :visible="evidenceOpen"
       :sources="activeSources"
       :selected-source-index="selectedSourceIndex"
+      :inspect-token="inspectToken"
+      @select-source="selectedSourceIndex = $event"
       @close="evidenceOpen = false"
     />
   </section>
@@ -159,6 +161,7 @@ let scrollFrame = 0;
 const evidenceOpen = ref(false);
 const inspectedSources = ref([]);
 const selectedSourceIndex = ref(null);
+const inspectToken = ref(0);
 
 const latestTurnSources = computed(() => {
   for (let i = props.messages.length - 1; i >= 0; i -= 1) {
@@ -175,12 +178,14 @@ const activeSources = computed(() => (
 const handleInspectSource = ({ sources, index }) => {
   inspectedSources.value = Array.isArray(sources) ? sources : [];
   selectedSourceIndex.value = index || 1;
+  inspectToken.value += 1;
   evidenceOpen.value = true;
 };
 
 watch(() => props.conversationId, () => {
   inspectedSources.value = [];
   selectedSourceIndex.value = null;
+  inspectToken.value += 1;
   evidenceOpen.value = false;
 });
 
