@@ -54,20 +54,24 @@ export const aiApiService = {
             }
 
             let streamErrored = false;
+            let completePayload = null;
             await readSseEventStream(response, {
                 onMessage: onData,
                 onMetadata,
                 onStatus,
                 onRetrieval,
                 onTool,
+                onComplete: (payload) => {
+                    completePayload = payload || null;
+                },
                 onError: (error) => {
                     streamErrored = true;
                     if (onError) onError(error);
                 }
             });
 
-            // 流式响应正常完成后调用 onComplete
-            if (!streamErrored && onComplete) onComplete();
+            // 流式响应正常完成后调用 onComplete，透传 turnId 等完成元数据
+            if (!streamErrored && onComplete) onComplete(false, completePayload);
 
         } catch (error) {
             // Handle AbortError specifically to not treat it as a scary error

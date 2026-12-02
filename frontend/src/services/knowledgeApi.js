@@ -175,6 +175,32 @@ export const knowledgeApiService = {
     return apiClient.get(`/knowledge/documents/${id}/download`, { responseType: 'blob' })
   },
 
+  async triggerDocumentDownload(doc) {
+    if (!doc) throw new Error('文档不存在')
+    const url = typeof doc.ossUrl === 'string' ? doc.ossUrl.trim() : ''
+    if (/^https?:\/\//i.test(url)) {
+      const link = window.document.createElement('a')
+      link.href = url
+      link.download = doc.fileName || `document-${doc.id}`
+      link.target = '_blank'
+      link.rel = 'noopener noreferrer'
+      link.click()
+      return
+    }
+    if (!doc.id) throw new Error('文档下载链接不可用')
+    const response = await this.downloadDocument(doc.id)
+    const blob = response.data instanceof Blob ? response.data : new Blob([response.data])
+    const blobUrl = URL.createObjectURL(blob)
+    try {
+      const link = window.document.createElement('a')
+      link.href = blobUrl
+      link.download = doc.fileName || `document-${doc.id}`
+      link.click()
+    } finally {
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 1000)
+    }
+  },
+
   // 重新解析文档
   async reparseDocument(id, options = {}) {
     return apiClient.post(`/knowledge/documents/${id}/reparse`, options)

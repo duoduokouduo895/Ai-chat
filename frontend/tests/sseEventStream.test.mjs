@@ -41,10 +41,10 @@ const responseFromChunks = (chunks) => ({
     'event: complete\ndata: [DONE]\n\n'
   ]), {
     onMessage: (data) => messages.push(data),
-    onComplete: (data) => completions.push(data?.type)
+    onComplete: (data) => completions.push(data)
   });
   assert.deepEqual(messages, ['下午好呀～有什么我可以帮忙的吗？']);
-  assert.deepEqual(completions, ['complete']);
+  assert.deepEqual(completions, [{ type: 'complete', turnId: 'saved-turn' }]);
 }
 
 {

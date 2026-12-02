@@ -132,13 +132,16 @@ export function useChatMessages() {
     }
   };
 
-  const completeAiMessage = (aiMessage, text, aborted = false) => {
+  const completeAiMessage = (aiMessage, text, aborted = false, turnId = null) => {
     const currentAiMessage = ensureAiMessageVisible(aiMessage);
     if (!currentAiMessage) return;
 
     currentAiMessage.text = text.trim() || (aborted ? '已停止生成。' : '本次没有生成内容，请重试。');
     currentAiMessage.completed = true;
     currentAiMessage.status = '';
+    if (turnId) {
+      currentAiMessage.chatTurnId = turnId;
+    }
   };
 
   const failAiMessage = (aiMessage, error) => {

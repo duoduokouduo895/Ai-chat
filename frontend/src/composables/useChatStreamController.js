@@ -106,14 +106,14 @@ export function useChatStreamController({
           currentAiMessage.status = '';
         }
       },
-      (aborted) => {
+      (aborted, completePayload) => {
         if (responseCompleted) return;
         responseCompleted = true;
         if (updateFrame) {
           cancelAnimationFrame(updateFrame);
           updateFrame = 0;
         }
-        chatMessages.completeAiMessage(aiMessage, aiResponseText, aborted);
+        chatMessages.completeAiMessage(aiMessage, aiResponseText, aborted, completePayload?.turnId || null);
         finishRequest();
         if (aiResponseText.trim()) {
           loadRecentConversations();

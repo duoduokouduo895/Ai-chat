@@ -70,7 +70,7 @@ const { useChatStreamController } = await import(moduleUrl)
     onStatus('正在生成回答')
     onData('早上')
     onData('好')
-    onComplete(false)
+    onComplete(false, { type: 'complete', turnId: 'turn-live-88' })
   }
   const abortController = { value: null }
   const conversationId = { value: null }
@@ -100,6 +100,7 @@ const { useChatStreamController } = await import(moduleUrl)
   assert.equal(chatMessages.messages.value[1].sender, 'ai')
   assert.equal(chatMessages.messages.value[1].text, '早上好')
   assert.equal(chatMessages.messages.value[1].completed, true)
+  assert.equal(chatMessages.messages.value[1].chatTurnId, 'turn-live-88')
   assert.equal(chatMessages.messages.value[1].status, '')
 }
 

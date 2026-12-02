@@ -14,17 +14,24 @@ const parseJsonPayload = (data, fallback = {}) => {
     return fallback;
   }
 };
-const dispatchEvent = async (eventName, data, handlers) => {
+const dispatchEvent = async (eventName, data, eventId, handlers) => {
   if (eventName === 'complete') {
     const payload = data === DONE_MARKER
       ? { type: 'complete' }
       : parseJsonPayload(data, { type: 'complete' });
+    if (eventId && !payload.turnId) {
+      payload.turnId = eventId;
+    }
     handlers.onComplete?.(payload);
     return true;
   }
 
   if (data === DONE_MARKER) {
-    handlers.onComplete?.({ type: 'complete' });
+    const payload = { type: 'complete' };
+    if (eventId) {
+      payload.turnId = eventId;
+    }
+    handlers.onComplete?.(payload);
     return true;
   }
 
@@ -72,13 +79,21 @@ const processLine = async (line, state, handlers) => {
 
   if (!normalizedLine) {
     if (state.data !== null) {
-      const shouldStop = await dispatchEvent(state.eventName, state.data, handlers);
+      const shouldStop = await dispatchEvent(state.eventName, state.data, state.eventId, handlers);
       state.eventName = 'message';
       state.data = null;
+      state.eventId = null;
       return shouldStop;
     }
 
     state.eventName = 'message';
+    state.eventId = null;
+    return false;
+  }
+
+  if (normalizedLine.startsWith('id:')) {
+    const parsedId = normalizedLine.slice(3).trim();
+    state.eventId = parsedId || null;
     return false;
   }
 
@@ -127,7 +142,8 @@ export const readSseEventStream = async (response, handlers = {}) => {
     const decoder = new TextDecoder('utf-8');
     const state = {
       eventName: 'message',
-      data: null
+      data: null,
+      eventId: null
     };
     let buffer = '';
     let shouldStop = false;
@@ -151,7 +167,7 @@ export const readSseEventStream = async (response, handlers = {}) => {
     }
 
     if (!shouldStop && state.data !== null) {
-      await dispatchEvent(state.eventName, state.data, dispatchHandlers);
+      await dispatchEvent(state.eventName, state.data, state.eventId, dispatchHandlers);
     }
     if (protocolVersion >= 2 && !completed && !failed) {
       throw createStreamError({ code: 'CHAT_INCOMPLETE_STREAM', message: '连接已中断，回答尚未确认保存，请重试。' });
