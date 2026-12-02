@@ -5,7 +5,7 @@
       v-model="localMessage"
       class="composer-input"
       :placeholder="displayPlaceholder"
-      aria-label="聊天消息"
+      aria-label="排查提问内容"
       rows="1"
       @focus="onFocus"
       @blur="onBlur"
@@ -22,21 +22,23 @@
         <KnowledgeSelector
           v-model="knowledgeBaseIds"
           @mode-change="$emit('mode-change', $event)"
+          @selection-meta="$emit('selection-meta', $event)"
         />
         <button
           class="agent-toggle"
           :class="{ active: localAgentMode }"
           type="button"
           :aria-pressed="localAgentMode"
-          title="启用受控 Agent 模式：允许模型自主多步检索知识库与历史归档"
+          title="启用受控 Agent 模式：允许模型多步检索知识库与历史归档"
           @click="toggleAgentMode"
         >
-          Agent
+          <span class="agent-dot" aria-hidden="true"></span>
+          <span>Agent</span>
         </button>
       </div>
 
       <div class="composer-actions">
-        <button class="quiet-action" type="button" title="清空上下文" aria-label="清空上下文" @click="$emit('clear')">
+        <button class="quiet-action" type="button" title="清空当前会话上下文" aria-label="清空上下文" @click="$emit('clear')">
           清空
         </button>
         <button
@@ -88,10 +90,11 @@ const emit = defineEmits([
   'send',
   'clear',
   'mode-change',
+  'selection-meta',
   'stop'
 ]);
 
-const FINAL_PLACEHOLDER = '开始新的聊天';
+const FINAL_PLACEHOLDER = '输入问题…';
 const textareaRef = ref(null);
 const knowledgeBaseIds = ref(props.selectedKnowledgeBaseIds || []);
 const intro = useIntroReveal();
@@ -216,34 +219,30 @@ watch(knowledgeBaseIds, (value) => emit('update:selectedKnowledgeBaseIds', value
 <style scoped>
 .composer {
   background: var(--surface-2);
-  border: 1px solid var(--border-subtle);
-  border-radius: 4px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
   margin: 0 auto;
   max-width: var(--chat-column-width);
-  padding: 13px;
+  padding: 12px 13px 10px;
+  transition: border-color var(--transition-fast);
   width: 100%;
 }
 
 .composer:focus-within {
-  border-color: var(--text-secondary);
-}
-
-.composer:focus-within:has(:focus-visible) {
-  outline: 2px solid var(--text-primary);
-  outline-offset: 2px;
+  border-color: var(--border-strong);
 }
 
 .composer-input {
   background: transparent;
   border: 0;
-  color: var(--text-primary);
+  color: var(--text-strong);
   display: block;
   field-sizing: content;
   font: inherit;
   font-size: var(--font-size-base);
   line-height: 1.6;
   max-height: 180px;
-  min-height: 52px;
+  min-height: 50px;
   outline: none;
   padding: 2px 4px 10px;
   resize: none;
@@ -262,13 +261,15 @@ watch(knowledgeBaseIds, (value) => emit('update:selectedKnowledgeBaseIds', value
 }
 
 .composer-footer {
+  border-top: 1px solid var(--border-subtle);
   gap: 10px;
   justify-content: space-between;
+  padding-top: 8px;
 }
 
 .composer-tools {
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
 }
 
@@ -278,66 +279,85 @@ watch(knowledgeBaseIds, (value) => emit('update:selectedKnowledgeBaseIds', value
 
 .agent-toggle {
   align-items: center;
-  background: transparent;
+  background: var(--surface-1);
   border: 1px solid var(--border-subtle);
-  border-radius: var(--border-radius-md);
+  border-radius: var(--radius-sm);
   color: var(--text-secondary);
   cursor: pointer;
   display: inline-flex;
-  font: inherit;
   font-family: var(--font-mono);
-  font-size: var(--font-size-xs);
-  min-height: 36px;
-  padding: 0 10px;
+  font-size: 11.5px;
+  gap: 6px;
+  min-height: 30px;
+  padding: 0 9px;
+  transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
 }
 
 .agent-toggle:hover {
   background: var(--surface-3);
-  color: var(--text-primary);
+  border-color: var(--border-default);
+  color: var(--text-strong);
 }
 
 .agent-toggle.active {
-  background: var(--accent-soft);
-  border-color: var(--border-strong);
-  color: var(--text-primary);
+  background: var(--scope-internal-bg);
+  border-color: var(--scope-internal-border);
+  color: var(--scope-internal-fg);
+  font-weight: 600;
+}
+
+.agent-dot {
+  background: currentColor;
+  border-radius: 50%;
+  height: 5px;
+  opacity: 0.7;
+  width: 5px;
 }
 
 .quiet-action,
 .send-action,
 .stop-action {
   align-items: center;
-  border-radius: var(--border-radius-md);
+  border-radius: var(--radius-sm);
   cursor: pointer;
   display: inline-flex;
   font: inherit;
   font-size: var(--font-size-xs);
   justify-content: center;
-  min-height: 36px;
+  min-height: 30px;
+  transition: background-color var(--transition-fast), color var(--transition-fast);
 }
 
 .quiet-action {
   background: transparent;
   border: 1px solid transparent;
   color: var(--text-muted);
+  flex-shrink: 0;
   padding: 0 8px;
+  white-space: nowrap;
 }
 
 .quiet-action:hover {
   background: var(--surface-3);
-  color: var(--text-secondary);
+  color: var(--text-primary);
 }
 
 .send-action,
 .stop-action {
   border: 0;
-  font-size: 18px;
-  height: 36px;
-  width: 36px;
+  font-size: 15px;
+  font-weight: 700;
+  height: 32px;
+  width: 32px;
 }
 
 .send-action {
-  background: var(--accent-color);
+  background: var(--accent);
   color: var(--text-on-accent);
+}
+
+.send-action:hover:not(:disabled) {
+  background: var(--accent-hover);
 }
 
 .send-action:disabled {
@@ -348,13 +368,12 @@ watch(knowledgeBaseIds, (value) => emit('update:selectedKnowledgeBaseIds', value
 
 .stop-action {
   background: var(--danger-color);
-  color: var(--text-primary);
-  font-size: var(--font-size-xs);
+  color: var(--text-strong);
+  font-size: 11px;
 }
 
 @media (max-width: 768px) {
   .composer {
-    border-radius: 4px;
     padding: 10px;
   }
 
@@ -367,14 +386,10 @@ watch(knowledgeBaseIds, (value) => emit('update:selectedKnowledgeBaseIds', value
     align-items: flex-end;
   }
 
-  .composer-tools {
-    gap: 6px;
-  }
-
   .send-action,
   .stop-action {
-    height: 44px;
-    width: 44px;
+    height: 38px;
+    width: 38px;
   }
 }
 </style>

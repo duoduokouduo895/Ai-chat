@@ -1,7 +1,7 @@
 <template>
-  <AuthShell title-id="login-title" title="欢迎回来">
+  <AuthShell title-id="login-title" title="登录">
     <div v-if="!authPolicy.selfHostedMode" class="test-account">
-      <span>测试账户已预填充</span>
+      <span>演示账号</span>
       <span>Dduo</span>
     </div>
 
@@ -55,7 +55,7 @@
       <router-link to="/register">立即注册</router-link>
     </p>
     <p v-else class="auth-footer">
-      团队账号由实例管理员统一开通与分配角色。
+      账号由管理员分配
     </p>
   </AuthShell>
 </template>

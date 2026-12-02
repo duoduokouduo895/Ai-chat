@@ -1,12 +1,6 @@
 <template>
   <section class="search-panel">
-    <WorkspaceHeader
-      kicker="Search"
-      title="搜索对话"
-      description="检索历史内容，并按模型、时间和消息数量缩小范围。"
-    >
-      <button type="button" class="close-search" aria-label="关闭搜索" @click="$emit('close')">关闭</button>
-    </WorkspaceHeader>
+    <WorkspaceHeader title="搜索" />
 
     <SearchInput
       v-model="searchQuery"

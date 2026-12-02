@@ -1,5 +1,5 @@
 <template>
-  <AuthShell title-id="register-title" title="创建账户" description="注册后解锁知识库问答、历史搜索和完整会话能力。">
+  <AuthShell title-id="register-title" title="注册">
     <form class="auth-form" @submit.prevent="handleRegister">
       <div class="auth-field">
         <label for="username">用户名</label>

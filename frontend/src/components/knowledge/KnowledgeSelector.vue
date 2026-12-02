@@ -1,7 +1,8 @@
 <template>
   <div class="knowledge-selector-compact">
-    <div ref="fieldRef" class="kb-field" :class="{ open: isOpen }">
-      <span v-if="firstSelected" class="kb-tag">
+    <div ref="fieldRef" class="kb-field" :class="{ open: isOpen, 'has-selection': selectedIds.length > 0 }">
+      <span v-if="firstSelected" class="kb-tag" :class="scopeClassOf(firstSelected.visibilityScope)">
+        <span class="kb-scope-dot" aria-hidden="true"></span>
         <span class="kb-tag-text">{{ firstSelected.name }}</span>
         <button
           class="kb-tag-remove"
@@ -12,7 +13,7 @@
           <app-icon icon="xmark" aria-hidden="true" />
         </button>
       </span>
-      <span v-if="extraCount > 0" class="kb-tag kb-tag-more" :title="extraNames">+{{ extraCount }}</span>
+      <span v-if="extraCount > 0" class="kb-tag kb-tag-more mono-num" :title="extraNames">+{{ extraCount }}</span>
       <button
         ref="triggerRef"
         class="kb-trigger"
@@ -41,38 +42,44 @@
           :style="panelStyle"
           @focusout="handleFocusOut"
         >
-          <ul
-            v-if="knowledgeBases.length > 0"
+          <div
+            v-if="flatOptions.length > 0"
             :id="listId"
             ref="listRef"
-            class="kb-list"
+            class="kb-list custom-scroll"
             role="listbox"
             aria-multiselectable="true"
-            aria-label="知识库"
+            aria-label="按可见范围分组的知识库"
             tabindex="-1"
             :aria-activedescendant="activeIndex >= 0 ? optionId(activeIndex) : undefined"
             @keydown="handleListKeydown"
           >
-            <li
-              v-for="(kb, index) in knowledgeBases"
-              :id="optionId(index)"
-              :key="kb.id"
-              class="kb-option"
-              :class="{ active: index === activeIndex, selected: isSelected(kb.id) }"
-              role="option"
-              :aria-selected="isSelected(kb.id)"
-              @click="toggleOption(kb.id)"
-              @mousemove="activeIndex = index"
-            >
-              <span class="kb-check" aria-hidden="true">
-                <svg v-if="isSelected(kb.id)" viewBox="0 0 12 12">
-                  <path d="M2.5 6.2 5 8.5 9.5 3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
-                </svg>
-              </span>
-              <span class="kb-name">{{ kb.name }}</span>
-              <span class="kb-info">{{ kb.documentCount || 0 }} 个文档</span>
-            </li>
-          </ul>
+            <div v-for="group in groupedKnowledgeBases" :key="group.scope" class="kb-group">
+              <div class="kb-group-heading">
+                <span class="scope-pill" :class="group.pillClass">{{ group.label }}</span>
+                <span class="mono-num group-count">{{ group.items.length }}</span>
+              </div>
+              <div
+                v-for="item in group.items"
+                :id="optionId(item._flatIndex)"
+                :key="item.id"
+                class="kb-option"
+                :class="{ active: item._flatIndex === activeIndex, selected: isSelected(item.id) }"
+                role="option"
+                :aria-selected="isSelected(item.id)"
+                @click="toggleOption(item.id)"
+                @mousemove="activeIndex = item._flatIndex"
+              >
+                <span class="kb-check" aria-hidden="true">
+                  <svg v-if="isSelected(item.id)" viewBox="0 0 12 12">
+                    <path d="M2.5 6.2 5 8.5 9.5 3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+                  </svg>
+                </span>
+                <span class="kb-name">{{ item.name }}</span>
+                <span class="kb-info mono-num">{{ item.documentCount || 0 }} 篇</span>
+              </div>
+            </div>
+          </div>
           <div
             v-else
             :id="listId"
@@ -81,7 +88,7 @@
             tabindex="-1"
             @keydown="handleListKeydown"
           >
-            {{ loading ? '加载中…' : (isGuest ? '登录后可用' : '暂无数据') }}
+            {{ loading ? '加载中…' : (isGuest ? '登录后可选团队知识库' : '暂无可用知识库') }}
           </div>
         </div>
       </Transition>
@@ -100,11 +107,17 @@ const props = defineProps({
   modelValue: { type: Array, default: () => [] }
 });
 
-const emit = defineEmits(['update:modelValue', 'mode-change']);
+const emit = defineEmits(['update:modelValue', 'mode-change', 'selection-meta']);
 
-const PANEL_MAX_HEIGHT = 260;
+const PANEL_MAX_HEIGHT = 290;
 const PANEL_GAP = 6;
 const VIEWPORT_MARGIN = 8;
+
+const SCOPE_GROUPS = [
+  { scope: 'TEAM_ALL', label: '团队手册', pillClass: 'scope-team' },
+  { scope: 'MAINTAINER_ONLY', label: '内部排障笔记', pillClass: 'scope-internal' },
+  { scope: 'PRIVATE', label: '个人私有', pillClass: 'scope-private' }
+];
 
 const listId = `kb-list-${useId()}`;
 const optionId = (index) => `${listId}-opt-${index}`;
@@ -123,6 +136,42 @@ const activeIndex = ref(-1);
 const placement = ref('bottom');
 const panelStyle = ref({});
 
+const normalizeScope = (kb) => {
+  if (kb?.visibilityScope) return kb.visibilityScope;
+  return kb?.isPublic ? 'TEAM_ALL' : 'PRIVATE';
+};
+
+const scopeClassOf = (scope) => {
+  if (scope === 'TEAM_ALL') return 'is-team';
+  if (scope === 'MAINTAINER_ONLY') return 'is-internal';
+  return 'is-private';
+};
+
+const groupedKnowledgeBases = computed(() => {
+  const buckets = {
+    TEAM_ALL: [],
+    MAINTAINER_ONLY: [],
+    PRIVATE: []
+  };
+  for (const kb of knowledgeBases.value) {
+    const scope = normalizeScope(kb);
+    if (buckets[scope]) {
+      buckets[scope].push(kb);
+    } else {
+      buckets.PRIVATE.push(kb);
+    }
+  }
+  let flatIdx = 0;
+  return SCOPE_GROUPS
+    .map((meta) => ({
+      ...meta,
+      items: buckets[meta.scope].map((kb) => ({ ...kb, _flatIndex: flatIdx++ }))
+    }))
+    .filter((group) => group.items.length > 0);
+});
+
+const flatOptions = computed(() => groupedKnowledgeBases.value.flatMap((group) => group.items));
+
 watch(() => props.modelValue, (value) => {
   selectedIds.value = [...(value || [])];
 }, { immediate: true });
@@ -130,10 +179,20 @@ watch(() => props.modelValue, (value) => {
 const findKnowledgeBase = (id) => knowledgeBases.value.find((kb) => kb.id === id);
 const nameOf = (id) => findKnowledgeBase(id)?.name || `知识库 ${id}`;
 
-const firstSelected = computed(() => {
-  const id = selectedIds.value[0];
-  return id === undefined ? null : { id, name: nameOf(id) };
-});
+const selectedObjects = computed(() => selectedIds.value.map((id) => {
+  const kb = findKnowledgeBase(id);
+  return {
+    id,
+    name: kb?.name || `知识库 ${id}`,
+    visibilityScope: normalizeScope(kb)
+  };
+}));
+
+watch(selectedObjects, (items) => {
+  emit('selection-meta', items);
+}, { immediate: true });
+
+const firstSelected = computed(() => selectedObjects.value[0] || null);
 const extraCount = computed(() => Math.max(0, selectedIds.value.length - 1));
 const extraNames = computed(() => selectedIds.value.slice(1).map(nameOf).join('、'));
 const triggerLabel = computed(() => (
@@ -161,18 +220,17 @@ const removeKnowledgeBase = (id) => {
   emitChange();
 };
 
-// 面板挂在 body 上并使用 fixed 定位，避免被输入区的滚动容器裁切；下方空间不足时向上展开
 const updatePosition = () => {
   const field = fieldRef.value;
   if (!field) return;
   const rect = field.getBoundingClientRect();
   const viewportWidth = window.innerWidth;
   const viewportHeight = window.innerHeight;
-  const width = Math.min(rect.width, viewportWidth - VIEWPORT_MARGIN * 2);
+  const width = Math.min(Math.max(rect.width, 280), viewportWidth - VIEWPORT_MARGIN * 2);
   const left = Math.min(Math.max(rect.left, VIEWPORT_MARGIN), viewportWidth - width - VIEWPORT_MARGIN);
   const spaceBelow = viewportHeight - rect.bottom - PANEL_GAP - VIEWPORT_MARGIN;
   const spaceAbove = rect.top - PANEL_GAP - VIEWPORT_MARGIN;
-  const openUp = spaceBelow < Math.min(PANEL_MAX_HEIGHT, 180) && spaceAbove > spaceBelow;
+  const openUp = spaceBelow < Math.min(PANEL_MAX_HEIGHT, 200) && spaceAbove > spaceBelow;
 
   placement.value = openUp ? 'top' : 'bottom';
   panelStyle.value = {
@@ -198,7 +256,6 @@ const handleOutsidePointer = (event) => {
   close({ restoreFocus: false });
 };
 
-// 焦点被移到面板和输入框以外（例如弹出对话框）时收起面板
 const handleFocusOut = (event) => {
   const next = event.relatedTarget;
   if (!next || fieldRef.value?.contains(next) || panelRef.value?.contains(next)) return;
@@ -220,8 +277,8 @@ const removeListeners = () => {
 const open = async () => {
   if (isOpen.value) return;
   updatePosition();
-  const firstSelectedIndex = knowledgeBases.value.findIndex((kb) => isSelected(kb.id));
-  activeIndex.value = knowledgeBases.value.length > 0 ? Math.max(0, firstSelectedIndex) : -1;
+  const firstSelectedIndex = flatOptions.value.findIndex((kb) => isSelected(kb.id));
+  activeIndex.value = flatOptions.value.length > 0 ? Math.max(0, firstSelectedIndex) : -1;
   isOpen.value = true;
   addListeners();
   await nextTick();
@@ -237,11 +294,8 @@ function close({ restoreFocus = true } = {}) {
 }
 
 const toggle = () => {
-  if (isOpen.value) {
-    close();
-  } else {
-    open();
-  }
+  if (isOpen.value) close();
+  else open();
 };
 
 const handleTriggerKeydown = (event) => {
@@ -252,14 +306,14 @@ const handleTriggerKeydown = (event) => {
 };
 
 const moveActive = (delta) => {
-  const count = knowledgeBases.value.length;
+  const count = flatOptions.value.length;
   if (count === 0) return;
   activeIndex.value = (activeIndex.value + delta + count) % count;
   scrollActiveIntoView();
 };
 
 const handleListKeydown = (event) => {
-  const count = knowledgeBases.value.length;
+  const count = flatOptions.value.length;
   switch (event.key) {
     case 'ArrowDown':
       event.preventDefault();
@@ -280,11 +334,10 @@ const handleListKeydown = (event) => {
     case 'Enter':
     case ' ':
       event.preventDefault();
-      if (activeIndex.value >= 0) toggleOption(knowledgeBases.value[activeIndex.value].id);
+      if (activeIndex.value >= 0) toggleOption(flatOptions.value[activeIndex.value].id);
       break;
     case 'Escape':
     case 'Tab':
-      // 面板挂在 body 末尾，Tab 直接移出会跳到页面末尾，因此先回到触发按钮
       event.preventDefault();
       close();
       break;
@@ -328,6 +381,7 @@ watch(() => reactiveSession.epoch, () => {
     loadKnowledgeBases();
   }
 });
+
 onBeforeUnmount(() => {
   disposed = true;
   knowledgeLoadSeq++;
@@ -343,46 +397,70 @@ onBeforeUnmount(() => {
 
 .kb-field {
   align-items: center;
-  background: var(--surface-2);
-  border-radius: 4px;
-  box-shadow: 0 0 0 1px var(--border-subtle) inset;
+  background: var(--surface-1);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
   display: flex;
   gap: 4px;
-  min-height: 34px;
-  padding: 3px 4px 3px 6px;
-  transition: background var(--transition-fast), box-shadow var(--transition-fast);
-  width: 174px;
+  min-height: 30px;
+  padding: 2px 6px;
+  transition: background-color var(--transition-fast), border-color var(--transition-fast);
+  width: 190px;
 }
 
 .kb-field:hover,
 .kb-field.open,
 .kb-field:focus-within {
-  background: var(--surface-hover);
-  box-shadow: 0 0 0 1px var(--border-strong) inset;
+  background: var(--surface-3);
+  border-color: var(--border-default);
+}
+
+.kb-field.has-selection {
+  border-color: var(--border-default);
 }
 
 .kb-tag {
   align-items: center;
-  background: var(--surface-3);
-  border: 1px solid var(--border-strong);
-  border-radius: 4px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-default);
+  border-radius: 3px;
   color: var(--text-primary);
   display: inline-flex;
   flex: 0 1 auto;
-  font-size: var(--font-size-xs);
-  gap: 2px;
+  font-size: 11.5px;
+  gap: 4px;
   height: 22px;
   min-width: 0;
   padding: 0 2px 0 6px;
 }
 
+.kb-tag.is-team {
+  background: var(--scope-team-bg);
+  border-color: var(--scope-team-border);
+  color: var(--scope-team-fg);
+}
+
+.kb-tag.is-internal {
+  background: var(--scope-internal-bg);
+  border-color: var(--scope-internal-border);
+  color: var(--scope-internal-fg);
+}
+
+.kb-scope-dot {
+  background: currentColor;
+  border-radius: 50%;
+  flex: 0 0 5px;
+  height: 5px;
+  width: 5px;
+}
+
 .kb-tag-more {
   flex: 0 0 auto;
-  padding: 0 6px;
+  padding: 0 5px;
 }
 
 .kb-tag-text {
-  max-width: 78px;
+  max-width: 82px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -392,20 +470,19 @@ onBeforeUnmount(() => {
   align-items: center;
   background: transparent;
   border: 0;
-  border-radius: 3px;
-  color: var(--text-muted);
+  border-radius: 2px;
+  color: inherit;
   cursor: pointer;
   display: inline-flex;
-  font-size: 10px;
-  height: 18px;
+  font-size: 9px;
+  height: 16px;
   justify-content: center;
-  width: 18px;
+  opacity: 0.72;
+  width: 16px;
 }
 
-.kb-tag-remove:hover,
-.kb-tag-remove:focus-visible {
-  background: var(--surface-hover);
-  color: var(--text-primary);
+.kb-tag-remove:hover {
+  opacity: 1;
 }
 
 .kb-trigger {
@@ -421,14 +498,13 @@ onBeforeUnmount(() => {
   font-size: var(--font-size-xs);
   gap: 6px;
   justify-content: space-between;
-  min-width: 20px;
+  min-width: 18px;
   padding: 0 2px;
 }
 
 .kb-trigger:focus-visible {
-  border-radius: 3px;
-  outline: 2px solid var(--text-primary);
-  outline-offset: 1px;
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .kb-placeholder {
@@ -451,11 +527,10 @@ onBeforeUnmount(() => {
 }
 
 .kb-panel {
+  background: var(--surface-1);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
   box-sizing: border-box;
-  background: var(--surface-2);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--border-radius-lg);
-  box-shadow: 0 12px 32px color-mix(in srgb, #000 35%, transparent);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -464,41 +539,56 @@ onBeforeUnmount(() => {
 }
 
 .kb-list {
-  list-style: none;
-  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
   outline: none;
   overflow-y: auto;
-  padding: 6px;
+  padding: 8px;
+}
+
+.kb-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.kb-group-heading {
+  align-items: center;
+  display: flex;
+  justify-content: space-between;
+  padding: 2px 4px 4px;
+}
+
+.group-count {
+  color: var(--text-muted);
+  font-size: 11px;
 }
 
 .kb-option {
   align-items: center;
-  border-radius: var(--border-radius-md);
+  border-radius: var(--radius-sm);
   color: var(--text-secondary);
   cursor: pointer;
   display: flex;
   font-size: var(--font-size-sm);
   gap: 8px;
-  min-height: 36px;
-  padding: 0 10px 0 6px;
+  min-height: 32px;
+  padding: 0 8px 0 6px;
 }
 
 .kb-option.active {
   background: var(--surface-3);
-  color: var(--text-primary);
-}
-
-.kb-list:focus-visible .kb-option.active {
-  box-shadow: 0 0 0 1px var(--border-strong) inset;
+  color: var(--text-strong);
 }
 
 .kb-option.selected {
-  color: var(--text-primary);
+  color: var(--text-strong);
   font-weight: 600;
 }
 
 .kb-check {
-  color: var(--text-primary);
+  color: var(--accent);
   flex: 0 0 14px;
   height: 14px;
   width: 14px;
@@ -521,20 +611,20 @@ onBeforeUnmount(() => {
 .kb-info {
   color: var(--text-muted);
   flex: 0 0 auto;
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 400;
 }
 
 .knowledge-empty {
   color: var(--text-muted);
-  font-size: var(--font-size-sm);
+  font-size: var(--font-size-xs);
   outline: none;
-  padding: 20px;
+  padding: 18px;
   text-align: center;
 }
 
 .kb-pop-enter-active {
-  transition: opacity 140ms linear, transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: opacity 140ms linear, transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .kb-pop-leave-active {

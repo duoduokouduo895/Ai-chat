@@ -230,20 +230,21 @@ onBeforeUnmount(() => {
 }
 
 .message-content :deep(code) {
-  background: var(--bg-tertiary);
+  background: var(--surface-2);
+  border: 1px solid var(--border-subtle);
   color: var(--text-accent);
-  padding: 0.2em 0.4em;
-  border-radius: 4px;
+  padding: 0.15em 0.4em;
+  border-radius: var(--radius-sm);
   font-size: 0.875em;
-  font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
+  font-family: var(--font-mono);
 }
 
 .message-content :deep(pre) {
   margin: 1em 0;
   padding: 0;
   background: var(--surface-1);
-  border-radius: 8px;
-  color: var(--text-secondary);
+  border-radius: var(--radius-md);
+  color: var(--text-primary);
 }
 
 .message-content :deep(.code-container pre) {
@@ -253,7 +254,7 @@ onBeforeUnmount(() => {
 
 .message-content :deep(.code-container) {
   margin: 1em 0;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   overflow: hidden;
   background: var(--surface-1);
   border: 1px solid var(--border-subtle);
@@ -263,54 +264,59 @@ onBeforeUnmount(() => {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 8px 12px;
+  padding: 6px 12px;
   background: var(--surface-2);
-  color: var(--text-secondary);
-  font-size: 0.8em;
+  border-bottom: 1px solid var(--border-subtle);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
 }
 
 .message-content :deep(.code-language) {
-  font-weight: 500;
+  font-weight: 600;
   text-transform: uppercase;
 }
 
 .message-content :deep(.copy-btn) {
   background: var(--surface-3);
   color: var(--text-primary);
-  border: none;
-  padding: 4px 8px;
-  border-radius: 4px;
+  border: 1px solid var(--border-subtle);
+  padding: 3px 8px;
+  border-radius: var(--radius-sm);
   cursor: pointer;
-  font-size: 12px;
-  transition: background 0.2s;
+  font-size: 11.5px;
+  transition: background-color var(--transition-fast), color var(--transition-fast);
 }
 
 .message-content :deep(.copy-btn:hover) {
   background: var(--surface-hover);
+  color: var(--text-strong);
 }
 
 .message-content :deep(pre code),
 .message-content :deep(pre code.hljs) {
-  padding: 1em !important;
-  font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
-  font-size: 14px;
-  line-height: 1.5;
+  padding: 12px 14px !important;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.55;
   display: block;
   overflow-x: auto;
   max-height: 500px;
   background: transparent !important;
+  border: 0 !important;
   color: inherit !important;
 }
 
 .message-content :deep(.citation-badge) {
-  background: var(--accent-soft);
-  border: 1px solid var(--border-subtle);
+  background: var(--info-bg);
+  border: 1px solid var(--info-border);
   border-radius: 3px;
-  color: var(--text-primary);
+  color: var(--link-color);
   cursor: pointer;
   display: inline-block;
   font-family: var(--font-mono);
   font-size: 0.78em;
+  font-weight: 600;
   line-height: 1.25;
   margin: 0 2px;
   padding: 0 4px;
@@ -318,7 +324,8 @@ onBeforeUnmount(() => {
 }
 
 .message-content :deep(.citation-badge:hover) {
-  border-color: var(--border-strong);
+  background: var(--link-color);
+  color: var(--canvas);
 }
 
 .message-content :deep(.citation-badge:focus-visible) {

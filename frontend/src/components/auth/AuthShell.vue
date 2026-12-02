@@ -2,9 +2,9 @@
   <main class="auth-shell">
     <section class="auth-panel" :aria-labelledby="titleId">
       <header class="auth-brand">
-        <span class="brand-wordmark" aria-hidden="true">dduo</span>
+        <span class="brand-mark" aria-hidden="true">TK</span>
         <div>
-          <p>Dduo Workspace</p>
+          <p class="brand-kicker mono-num">TeamKB</p>
           <h1 :id="titleId">{{ title }}</h1>
         </div>
       </header>
@@ -12,7 +12,6 @@
       <p v-if="description" class="auth-description">{{ description }}</p>
       <slot />
     </section>
-
   </main>
 </template>
 
@@ -30,29 +29,40 @@ defineProps({
   color: var(--text-primary);
   display: grid;
   font-family: var(--font-family);
-  place-items: center;
   min-height: 100dvh;
+  padding: 24px 16px;
+  place-items: center;
 }
 
 .auth-panel {
   align-self: center;
-  padding: 40px 24px;
-  width: min(100%, 408px);
+  background: var(--surface-2);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  padding: 28px 24px;
+  width: min(100%, 380px);
 }
 
 .auth-brand {
   align-items: center;
   display: flex;
-  gap: 14px;
-  margin-bottom: 26px;
+  gap: 11px;
+  margin-bottom: 22px;
 }
 
-.brand-wordmark {
-  color: var(--text-primary);
+.brand-mark {
+  align-items: center;
+  background: var(--accent);
+  border-radius: var(--radius-sm);
+  color: var(--text-on-accent);
+  display: inline-flex;
+  flex: 0 0 34px;
   font-family: var(--font-mono);
-  font-size: 22px;
+  font-size: 12px;
   font-weight: 700;
-  letter-spacing: 0.12em;
+  height: 34px;
+  justify-content: center;
+  letter-spacing: 0.04em;
 }
 
 .auth-brand p,
@@ -60,25 +70,24 @@ defineProps({
   margin: 0;
 }
 
-.auth-brand p {
+.brand-kicker {
   color: var(--text-muted);
-  font-size: var(--font-size-xs);
-  font-weight: 700;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
+  font-size: 11px;
+  font-weight: 600;
 }
 
 .auth-brand h1 {
-  font-size: 25px;
-  letter-spacing: -0.025em;
-  margin-top: 3px;
+  color: var(--text-strong);
+  font-size: 19px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  margin-top: 2px;
 }
 
 .auth-description {
   color: var(--text-secondary);
   font-size: var(--font-size-sm);
-  line-height: 1.7;
-  margin: 20px 0 26px;
+  line-height: 1.6;
+  margin: 0 0 18px;
 }
-
 </style>
