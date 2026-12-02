@@ -65,26 +65,53 @@ public class AiChatServiceImpl implements AiChatService {
     private Flux<ServerSentEvent<String>> handleClaim(ChatRequest request, ChatTurnLifecycle.Claim claim) {
         return switch (claim.kind()) {
             case OWNED -> executeOwnedRequest(request, claim);
-            case REPLAY -> {
-                Mono<ChatRetrievalReader.View> retrievalMono = request.isMaintainerRequest() && !request.isAdminRequest()
-                        ? retrievalReader.read(claim.row().getRetrievalJson(), request.getUserId(), false, true)
-                        : retrievalReader.read(claim.row().getRetrievalJson(), request.getUserId(), request.isAdminRequest());
-                yield Flux.concat(
-                        Flux.just(eventFactory.metadata(request)),
-                        Flux.just(eventFactory.status("正在重放已完成回答")),
-                        retrievalMono
-                                .flatMapMany(view -> {
-                                    String content = view.containsRestrictedSource()
-                                            ? ChatRetrievalReader.RESTRICTED_ANSWER_PLACEHOLDER
-                                            : claim.assistantMessage().getContent();
-                                    return Flux.just(eventFactory.retrieval(view), eventFactory.message(content));
-                                })
-                                .switchIfEmpty(Flux.just(eventFactory.message(claim.assistantMessage().getContent()))),
-                        Flux.just(eventFactory.complete(claim.turnId())));
-            }
+            case REPLAY -> Flux.concat(
+                    Flux.just(eventFactory.metadata(request)),
+                    Flux.just(eventFactory.status("正在重放已完成回答")),
+                    replayEvents(request, claim),
+                    Flux.just(eventFactory.complete(claim.turnId())));
             case IN_PROGRESS -> Flux.error(ChatStreamClientException.requestInProgress());
             case FAILED -> Flux.error(ChatStreamClientException.previousRequestFailed(claim.row().getErrorCode()));
         };
+    }
+
+    private Flux<ServerSentEvent<String>> replayEvents(ChatRequest request, ChatTurnLifecycle.Claim claim) {
+        Long conversationId = claim.row().getConversationId() != null
+                ? claim.row().getConversationId()
+                : request.getConversationId();
+        Mono<ChatRetrievalReader.ConversationAccessSummary> rawAccess = retrievalReader == null
+                ? Mono.just(ChatRetrievalReader.ConversationAccessSummary.EMPTY)
+                : retrievalReader.inspectConversationAccess(
+                        conversationId, request.getUserId(), request.isAdminRequest(), request.isMaintainerRequest());
+        Mono<ChatRetrievalReader.ConversationAccessSummary> accessMono = rawAccess == null
+                ? Mono.just(ChatRetrievalReader.ConversationAccessSummary.EMPTY)
+                : rawAccess.defaultIfEmpty(ChatRetrievalReader.ConversationAccessSummary.EMPTY);
+
+        Mono<ChatRetrievalReader.View> rawView = retrievalReader == null
+                ? Mono.empty()
+                : (request.isMaintainerRequest() && !request.isAdminRequest()
+                        ? retrievalReader.read(claim.row().getRetrievalJson(), request.getUserId(), false, true)
+                        : retrievalReader.read(claim.row().getRetrievalJson(), request.getUserId(), request.isAdminRequest()));
+        Mono<java.util.Optional<ChatRetrievalReader.View>> viewOptMono = rawView == null
+                ? Mono.just(java.util.Optional.empty())
+                : rawView.map(java.util.Optional::of).defaultIfEmpty(java.util.Optional.empty());
+
+        return Mono.zip(accessMono, viewOptMono)
+                .flatMapMany(tuple -> {
+                    ChatRetrievalReader.ConversationAccessSummary access = tuple.getT1();
+                    ChatRetrievalReader.View view = tuple.getT2().orElse(null);
+                    boolean restricted = (claim.turnId() != null && access.restrictedTurnIds().contains(claim.turnId()))
+                            || (claim.assistantMessage().getId() != null
+                                && access.restrictedMessageIds().contains(claim.assistantMessage().getId()))
+                            || (view != null && view.containsRestrictedSource());
+                    String content = restricted
+                            ? ChatRetrievalReader.RESTRICTED_ANSWER_PLACEHOLDER
+                            : claim.assistantMessage().getContent();
+                    if (view != null && view.hasDisplayableRetrieval()) {
+                        return Flux.just(eventFactory.retrieval(view), eventFactory.message(content));
+                    }
+                    return Flux.just(eventFactory.message(content));
+                });
     }
 
     private Flux<ServerSentEvent<String>> executeOwnedRequest(ChatRequest request,

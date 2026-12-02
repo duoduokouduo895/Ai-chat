@@ -80,7 +80,8 @@ public class GeneralAssistantFactory {
                 documentService,
                 hybridRetrievalService,
                 chatRequest.getMaxRetrievedDocs() != null ? chatRequest.getMaxRetrievedDocs() : 5,
-                chatRequest.getMinSimilarity() != null ? chatRequest.getMinSimilarity() : 0.3D
+                chatRequest.getMinSimilarity() != null ? chatRequest.getMinSimilarity() : 0.3D,
+                chatRequest::recordToolRetrievedSources
         );
         KnowledgeAssistantTools knowledgeTools = new KnowledgeAssistantTools(toolGateway, guard);
         return createAssistant(effectiveModelId, knowledgeTools, guard, chatRequest);

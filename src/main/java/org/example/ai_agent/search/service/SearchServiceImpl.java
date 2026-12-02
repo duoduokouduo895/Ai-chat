@@ -3,6 +3,7 @@ package org.example.ai_agent.search.service;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
+import org.example.ai_agent.chat.service.ChatRetrievalReader;
 import org.example.ai_agent.search.entity.ConversationDocument;
 import org.example.ai_agent.chat.entity.Conversation;
 import org.example.ai_agent.chat.entity.Message;
@@ -10,6 +11,8 @@ import org.example.ai_agent.search.repository.ConversationDocumentRepository;
 import org.example.ai_agent.chat.repository.ConversationRepository;
 import org.example.ai_agent.chat.repository.MessageRepository;
 import org.example.ai_agent.search.repository.SearchHistoryRepository;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.elasticsearch.core.ReactiveElasticsearchOperations;
 import org.springframework.data.elasticsearch.core.query.Criteria;
@@ -38,6 +41,7 @@ public class SearchServiceImpl implements SearchService {
     private final ConversationDocumentRepository conversationDocumentRepository;
     private final ReactiveElasticsearchOperations elasticsearchOperations;
     private final SearchHistoryRepository searchHistoryRepository;
+    private final ChatRetrievalReader retrievalReader;
     private final AtomicBoolean rebuildRunning = new AtomicBoolean(false);
 
     public SearchServiceImpl(ConversationRepository conversationRepository,
@@ -45,11 +49,34 @@ public class SearchServiceImpl implements SearchService {
                              ConversationDocumentRepository conversationDocumentRepository,
                              ReactiveElasticsearchOperations elasticsearchOperations,
                              SearchHistoryRepository searchHistoryRepository) {
+        this(conversationRepository, messageRepository, conversationDocumentRepository,
+                elasticsearchOperations, searchHistoryRepository, (ChatRetrievalReader) null);
+    }
+
+    @Autowired
+    public SearchServiceImpl(ConversationRepository conversationRepository,
+                             MessageRepository messageRepository,
+                             ConversationDocumentRepository conversationDocumentRepository,
+                             ReactiveElasticsearchOperations elasticsearchOperations,
+                             SearchHistoryRepository searchHistoryRepository,
+                             ObjectProvider<ChatRetrievalReader> retrievalReaderProvider) {
+        this(conversationRepository, messageRepository, conversationDocumentRepository,
+                elasticsearchOperations, searchHistoryRepository,
+                retrievalReaderProvider != null ? retrievalReaderProvider.getIfAvailable() : null);
+    }
+
+    public SearchServiceImpl(ConversationRepository conversationRepository,
+                             MessageRepository messageRepository,
+                             ConversationDocumentRepository conversationDocumentRepository,
+                             ReactiveElasticsearchOperations elasticsearchOperations,
+                             SearchHistoryRepository searchHistoryRepository,
+                             ChatRetrievalReader retrievalReader) {
         this.conversationRepository = conversationRepository;
         this.messageRepository = messageRepository;
         this.conversationDocumentRepository = conversationDocumentRepository;
         this.elasticsearchOperations = elasticsearchOperations;
         this.searchHistoryRepository = searchHistoryRepository;
+        this.retrievalReader = retrievalReader;
     }
 
     @Override
@@ -126,8 +153,15 @@ public class SearchServiceImpl implements SearchService {
             .then();
     }
 
-        @Override
+    @Override
     public Flux<ConversationDocument> searchConversations(Long userId, String query, LocalDateTime startDate, LocalDateTime endDate, List<String> models, int page, int size) {
+        return searchConversations(userId, false, false, query, startDate, endDate, models, page, size);
+    }
+
+    @Override
+    public Flux<ConversationDocument> searchConversations(Long userId, boolean recoveryAdmin, boolean maintainer,
+                                                          String query, LocalDateTime startDate, LocalDateTime endDate,
+                                                          List<String> models, int page, int size) {
         int queryLength = query == null ? 0 : query.length();
         log.info("执行统一搜索: queryLength={}, startDate={}, endDate={}, modelCount={}, page={}, size={}",
                 queryLength, startDate, endDate, models == null ? 0 : models.size(), page, size);
@@ -187,8 +221,76 @@ public class SearchServiceImpl implements SearchService {
                 .filterWhen(document -> conversationRepository.findById(document.getConversationId())
                         .map(conversation -> java.util.Objects.equals(conversation.getUserId(), userId))
                         .defaultIfEmpty(false), 1)
+                .concatMap(document -> sanitizeSearchHit(document, userId, recoveryAdmin, maintainer, query))
                 .doOnComplete(() -> log.info("统一搜索完成"))
                 .doOnError(e -> log.error("统一搜索失败: errorType={}", e.getClass().getSimpleName()));
+    }
+
+    private Mono<ConversationDocument> sanitizeSearchHit(ConversationDocument document,
+                                                         Long userId,
+                                                         boolean recoveryAdmin,
+                                                         boolean maintainer,
+                                                         String query) {
+        if (retrievalReader == null || document.getConversationId() == null) {
+            return Mono.just(document);
+        }
+        Mono<ChatRetrievalReader.ConversationAccessSummary> accessMono = retrievalReader
+                .inspectConversationAccess(document.getConversationId(), userId, recoveryAdmin, maintainer);
+        if (accessMono == null) {
+            return Mono.just(document);
+        }
+        return accessMono
+                .defaultIfEmpty(ChatRetrievalReader.ConversationAccessSummary.EMPTY)
+                .flatMap(access -> {
+                    if (!access.hasRestrictions()) {
+                        return Mono.just(document);
+                    }
+                    return messageRepository.findByConversationIdOrderByTimestampAsc(document.getConversationId())
+                            .collectList()
+                            .flatMap(messages -> {
+                                List<Message> visible = messages.stream()
+                                        .filter(message -> message.getId() == null
+                                                || !access.restrictedMessageIds().contains(message.getId()))
+                                        .toList();
+                                String sanitizedContent = visible.stream()
+                                        .map(Message::getContent)
+                                        .filter(content -> content != null && !content.isBlank())
+                                        .collect(Collectors.joining("\n"));
+                                if (!matchesQueryAfterSanitization(document.getTitle(), sanitizedContent, query)) {
+                                    return Mono.empty();
+                                }
+                                ConversationDocument sanitizedDoc = new ConversationDocument(
+                                        document.getConversationId(),
+                                        document.getUserId(),
+                                        document.getTitle(),
+                                        document.getCreatedAt(),
+                                        sanitizedContent,
+                                        visible.stream().map(Message::getSender).distinct().collect(Collectors.toList()),
+                                        visible.stream().map(Message::getModel).filter(java.util.Objects::nonNull).distinct().collect(Collectors.toList()),
+                                        visible.size(),
+                                        visible.isEmpty() ? document.getCreatedAt() : visible.get(visible.size() - 1).getTimestamp()
+                                );
+                                return Mono.just(sanitizedDoc);
+                            });
+                });
+    }
+
+    private boolean matchesQueryAfterSanitization(String title, String sanitizedContent, String query) {
+        if (query == null || query.isBlank()) {
+            return !sanitizedContent.isBlank();
+        }
+        String haystack = ((title == null ? "" : title) + "\n" + (sanitizedContent == null ? "" : sanitizedContent))
+                .toLowerCase(java.util.Locale.ROOT);
+        String trimmed = query.trim().toLowerCase(java.util.Locale.ROOT);
+        if (haystack.contains(trimmed)) {
+            return true;
+        }
+        for (String token : trimmed.split("\\s+")) {
+            if (!token.isBlank() && haystack.contains(token)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     @Override

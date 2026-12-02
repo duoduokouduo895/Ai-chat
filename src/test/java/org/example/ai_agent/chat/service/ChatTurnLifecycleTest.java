@@ -42,6 +42,7 @@ class ChatTurnLifecycleTest {
         lenient().when(chatTurnRepository.acquireConversation(any(), any())).thenReturn(Mono.just(1));
         lenient().when(chatTurnRepository.releaseConversation(any())).thenReturn(Mono.just(1));
         lenient().when(chatTurnRepository.releaseTerminalConversations()).thenReturn(Mono.just(1));
+        lenient().when(chatTurnRepository.storeRetrieval(any(), any())).thenReturn(Mono.just(1));
         lenient().when(transactionalOperator.transactional(any(Mono.class)))
                 .thenAnswer(invocation -> invocation.getArgument(0));
         lifecycle = new ChatTurnLifecycle(chatTurnRepository, messageRepository,

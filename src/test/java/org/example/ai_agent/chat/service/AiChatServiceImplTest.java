@@ -376,6 +376,12 @@ class AiChatServiceImplTest {
         org.mockito.Mockito.lenient().when(loader.load(any())).thenReturn(Mono.just(org.example.ai_agent.chat.memory.ConversationHistory.EMPTY));
         org.mockito.Mockito.lenient().when(loader.prepare(any(), any(), any()))
                 .thenAnswer(call -> Mono.just(call.getArgument(1)));
+        org.mockito.Mockito.lenient().when(loader.loadAuthorized(any()))
+                .thenReturn(Mono.just(new ConversationContextLoader.AuthorizedHistory(
+                        org.example.ai_agent.chat.memory.ConversationHistory.EMPTY,
+                        ChatRetrievalReader.ConversationAccessSummary.EMPTY)));
+        org.mockito.Mockito.lenient().when(loader.prepareAuthorized(any(), any(), any()))
+                .thenAnswer(call -> Mono.just(call.getArgument(1)));
         return loader;
     }
 

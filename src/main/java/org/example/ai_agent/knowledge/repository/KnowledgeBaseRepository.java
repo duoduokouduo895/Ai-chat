@@ -106,6 +106,62 @@ public interface KnowledgeBaseRepository extends ReactiveCrudRepository<Knowledg
             WHERE deletion_status = 'ACTIVE' AND status = 'ACTIVE'
             """)
     Mono<AdminKnowledgeBaseSummaryProjection> summarizeForAdmin();
+
+    @Query("""
+            SELECT *
+            FROM knowledge_bases
+            WHERE deletion_status = 'ACTIVE' AND status = 'ACTIVE'
+              AND (visibility_scope = 'TEAM_ALL'
+                   OR (:includeMaintainerOnly = TRUE AND visibility_scope = 'MAINTAINER_ONLY')
+                   OR (visibility_scope = 'PRIVATE' AND creator_id = :requesterUserId))
+              AND (:keyword IS NULL
+                   OR LOWER(name) LIKE CONCAT('%', LOWER(:keyword), '%')
+                   OR LOWER(COALESCE(description, '')) LIKE CONCAT('%', LOWER(:keyword), '%'))
+            ORDER BY created_at DESC
+            LIMIT :limit OFFSET :offset
+            """)
+    Flux<KnowledgeBase> findVisibleAdminPage(Long requesterUserId, boolean includeMaintainerOnly,
+                                             String keyword, int limit, long offset);
+
+    @Query("""
+            SELECT COUNT(*)
+            FROM knowledge_bases
+            WHERE deletion_status = 'ACTIVE' AND status = 'ACTIVE'
+              AND (visibility_scope = 'TEAM_ALL'
+                   OR (:includeMaintainerOnly = TRUE AND visibility_scope = 'MAINTAINER_ONLY')
+                   OR (visibility_scope = 'PRIVATE' AND creator_id = :requesterUserId))
+              AND (:keyword IS NULL
+                   OR LOWER(name) LIKE CONCAT('%', LOWER(:keyword), '%')
+                   OR LOWER(COALESCE(description, '')) LIKE CONCAT('%', LOWER(:keyword), '%'))
+            """)
+    Mono<Long> countVisibleAdminPage(Long requesterUserId, boolean includeMaintainerOnly, String keyword);
+
+    @Query("""
+            SELECT COUNT(*) AS knowledge_base_count,
+                   COALESCE(SUM(document_count), 0) AS document_count,
+                   COALESCE(SUM(CASE WHEN is_public = TRUE THEN 1 ELSE 0 END), 0)
+                       AS public_knowledge_base_count
+            FROM knowledge_bases
+            WHERE deletion_status = 'ACTIVE' AND status = 'ACTIVE'
+              AND (visibility_scope = 'TEAM_ALL'
+                   OR (:includeMaintainerOnly = TRUE AND visibility_scope = 'MAINTAINER_ONLY')
+                   OR (visibility_scope = 'PRIVATE' AND creator_id = :requesterUserId))
+            """)
+    Mono<AdminKnowledgeBaseSummaryProjection> summarizeVisibleForAdmin(Long requesterUserId,
+                                                                       boolean includeMaintainerOnly);
+
+    @Query("""
+            SELECT *
+            FROM knowledge_bases
+            WHERE deletion_status = 'ACTIVE' AND creator_id = :creatorId
+              AND (visibility_scope = 'TEAM_ALL'
+                   OR (:includeMaintainerOnly = TRUE AND visibility_scope = 'MAINTAINER_ONLY')
+                   OR (visibility_scope = 'PRIVATE' AND creator_id = :requesterUserId))
+            ORDER BY created_at DESC
+            LIMIT :limit OFFSET :offset
+            """)
+    Flux<KnowledgeBase> findVisibleByCreatorId(Long creatorId, Long requesterUserId,
+                                               boolean includeMaintainerOnly, int limit, long offset);
     
     /**
      * 查询公开的活跃知识库

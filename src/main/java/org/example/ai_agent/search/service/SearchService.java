@@ -56,6 +56,12 @@ public interface SearchService {
      */
     Flux<ConversationDocument> searchConversations(Long userId, String query, LocalDateTime startDate, LocalDateTime endDate, List<String> models, int page, int size);
 
+    default Flux<ConversationDocument> searchConversations(Long userId, boolean recoveryAdmin, boolean maintainer,
+                                                           String query, LocalDateTime startDate, LocalDateTime endDate,
+                                                           List<String> models, int page, int size) {
+        return searchConversations(userId, query, startDate, endDate, models, page, size);
+    }
+
     /**
      * 根据标题搜索对话
      * @param title 标题关键词

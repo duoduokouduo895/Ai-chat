@@ -65,6 +65,19 @@ public class KnowledgeAccessContextResolver {
                         : Mono.error(new SecurityException("当前用户无权访问管理员资源")));
     }
 
+    public Mono<Void> requireKnowledgeBaseWriteAccess(Long knowledgeBaseId,
+                                                      Long requesterUserId,
+                                                      boolean recoveryAdmin,
+                                                      boolean maintainer) {
+        if (recoveryAdmin) {
+            return Mono.empty();
+        }
+        return (maintainer
+                ? knowledgeBaseService.getAuthorizedKnowledgeBase(knowledgeBaseId, requesterUserId, false, true, true)
+                : knowledgeBaseService.getAuthorizedKnowledgeBase(knowledgeBaseId, requesterUserId, false, true))
+                .then();
+    }
+
     public Mono<Long> resolveAdminUploaderId(Long knowledgeBaseId, Long uploaderId) {
         if (uploaderId != null) {
             return requireExistingUserId(uploaderId, "上传用户不存在");

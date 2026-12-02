@@ -39,6 +39,15 @@ public interface ChatTurnRepository extends R2dbcRepository<ChatTurnRow, String>
             """)
     Mono<ChatTurnRow> findByActorAndClientRequestId(String actorType, Long actorId, String clientRequestId);
 
+    @Query("""
+            SELECT * FROM chat_turn
+            WHERE id = :id
+              AND actor_type = :actorType
+              AND actor_id = :actorId
+              AND status = 'COMPLETED'
+            """)
+    Mono<ChatTurnRow> findCompletedByIdAndActor(String id, String actorType, Long actorId);
+
     @Modifying
     @Query("""
             UPDATE chat_turn

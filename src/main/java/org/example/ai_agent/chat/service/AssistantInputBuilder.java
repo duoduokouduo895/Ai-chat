@@ -34,8 +34,8 @@ public class AssistantInputBuilder {
             return contextLoader.prepare(request, request.getTrimmedMessage());
         }
 
-        return contextLoader.load(request.getConversationId()).flatMap(history ->
-                queryRewriter.rewrite(request, history).flatMap(query -> request.isMaintainerRequest() && !request.isAdminRequest()
+        return contextLoader.loadAuthorized(request).flatMap(authorized ->
+                queryRewriter.rewrite(request, authorized.history()).flatMap(query -> request.isMaintainerRequest() && !request.isAdminRequest()
                         ? ragService.retrieveContext(
                                 query,
                                 request.getKnowledgeBaseIds(),
@@ -59,7 +59,7 @@ public class AssistantInputBuilder {
                     return context.status() == org.example.ai_agent.knowledge.domain.RetrievalOutcome.Status.EMPTY
                             ? request.getTrimmedMessage() : buildKnowledgeAugmentedPrompt(request, context);
                 })
-                .flatMap(input -> contextLoader.prepare(request, input, history)))
+                .flatMap(input -> contextLoader.prepareAuthorized(request, input, authorized)))
                 .contextWrite(context -> RetrievalBudget.start(context, Duration.ofMillis(Math.max(0L, retrievalBudgetMs))))
                 .doOnSuccess(prompt -> log.info("知识增强输入已构建: conversationId={}, knowledgeBaseCount={}",
                         request.getConversationId(),

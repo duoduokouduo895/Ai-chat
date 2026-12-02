@@ -178,6 +178,23 @@ public class  KnowledgeBaseServiceImpl implements KnowledgeBaseService {
     }
 
     @Override
+    public Flux<KnowledgeBaseDto> getVisibleKnowledgeBasesForAdmin(Long requesterUserId, Integer page, Integer size) {
+        return getVisibleKnowledgeBasesForAdmin(requesterUserId, false, page, size);
+    }
+
+    @Override
+    public Flux<KnowledgeBaseDto> getVisibleKnowledgeBasesForAdmin(Long requesterUserId, boolean includeMaintainerOnly,
+                                                                   Integer page, Integer size) {
+        long effectiveUserId = requesterUserId != null && requesterUserId > 0 ? requesterUserId : -1L;
+        int finalPage = page != null && page >= 0 ? page : 0;
+        int finalSize = size != null && size > 0 && size <= 100 ? size : 20;
+        long offset = (long) finalPage * finalSize;
+        return knowledgeBaseRepository.findVisibleAdminPage(effectiveUserId, includeMaintainerOnly, null, finalSize, offset)
+                .map(this::toDto)
+                .subscribeOn(Schedulers.boundedElastic());
+    }
+
+    @Override
     public Mono<AdminPageDto<KnowledgeBaseDto>> getAllKnowledgeBasesPage(Integer page, Integer size, String keyword) {
         int finalPage = page != null && page >= 0 ? page : 0;
         int finalSize = size != null && size > 0 && size <= 100 ? size : 10;
@@ -197,6 +214,57 @@ public class  KnowledgeBaseServiceImpl implements KnowledgeBaseService {
                 toAdminSummary(tuple.getT3())
         )).doOnSuccess(result -> log.info("管理员知识库分页查询完成: page={}, size={}, total={}",
                 finalPage, finalSize, result.getTotal()));
+    }
+
+    @Override
+    public Mono<AdminPageDto<KnowledgeBaseDto>> getVisibleKnowledgeBasesPageForAdmin(Long requesterUserId,
+                                                                                     Integer page, Integer size,
+                                                                                     String keyword) {
+        return getVisibleKnowledgeBasesPageForAdmin(requesterUserId, false, page, size, keyword);
+    }
+
+    @Override
+    public Mono<AdminPageDto<KnowledgeBaseDto>> getVisibleKnowledgeBasesPageForAdmin(Long requesterUserId,
+                                                                                     boolean includeMaintainerOnly,
+                                                                                     Integer page, Integer size,
+                                                                                     String keyword) {
+        long effectiveUserId = requesterUserId != null && requesterUserId > 0 ? requesterUserId : -1L;
+        int finalPage = page != null && page >= 0 ? page : 0;
+        int finalSize = size != null && size > 0 && size <= 100 ? size : 10;
+        String finalKeyword = normalizeFilter(keyword);
+        long offset = (long) finalPage * finalSize;
+
+        return Mono.zip(
+                knowledgeBaseRepository.findVisibleAdminPage(effectiveUserId, includeMaintainerOnly, finalKeyword, finalSize, offset)
+                        .map(this::toDto)
+                        .collectList(),
+                knowledgeBaseRepository.countVisibleAdminPage(effectiveUserId, includeMaintainerOnly, finalKeyword),
+                knowledgeBaseRepository.summarizeVisibleForAdmin(effectiveUserId, includeMaintainerOnly)
+                        .defaultIfEmpty(new AdminKnowledgeBaseSummaryProjection())
+        ).map(tuple -> new AdminPageDto<>(
+                tuple.getT1(),
+                tuple.getT2(),
+                toAdminSummary(tuple.getT3())
+        ));
+    }
+
+    @Override
+    public Flux<KnowledgeBaseDto> getVisibleKnowledgeBasesByCreatorId(Long creatorId, Long requesterUserId,
+                                                                      Integer page, Integer size) {
+        return getVisibleKnowledgeBasesByCreatorId(creatorId, requesterUserId, false, page, size);
+    }
+
+    @Override
+    public Flux<KnowledgeBaseDto> getVisibleKnowledgeBasesByCreatorId(Long creatorId, Long requesterUserId,
+                                                                      boolean includeMaintainerOnly,
+                                                                      Integer page, Integer size) {
+        long effectiveUserId = requesterUserId != null && requesterUserId > 0 ? requesterUserId : -1L;
+        int finalPage = page != null && page >= 0 ? page : 0;
+        int finalSize = size != null && size > 0 && size <= 100 ? size : 10;
+        long offset = (long) finalPage * finalSize;
+        return knowledgeBaseRepository.findVisibleByCreatorId(creatorId, effectiveUserId, includeMaintainerOnly, finalSize, offset)
+                .map(this::toDto)
+                .subscribeOn(Schedulers.boundedElastic());
     }
 
     @Override

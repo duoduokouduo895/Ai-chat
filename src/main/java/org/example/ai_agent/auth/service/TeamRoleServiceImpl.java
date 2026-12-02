@@ -3,9 +3,15 @@ package org.example.ai_agent.auth.service;
 import org.example.ai_agent.auth.repository.UserRepository;
 import org.example.ai_agent.auth.repository.UserRoleRepository;
 import org.example.ai_agent.common.domain.TeamRole;
+import org.example.ai_agent.common.persistence.CacheConfig;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.cache.Cache;
+import org.springframework.cache.CacheManager;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 
 import java.util.Collection;
 import java.util.Collections;
@@ -18,10 +24,26 @@ public class TeamRoleServiceImpl implements TeamRoleService {
 
     private final UserRoleRepository userRoleRepository;
     private final UserRepository userRepository;
+    private final CacheManager cacheManager;
 
     public TeamRoleServiceImpl(UserRoleRepository userRoleRepository, UserRepository userRepository) {
+        this(userRoleRepository, userRepository, (CacheManager) null);
+    }
+
+    @Autowired
+    public TeamRoleServiceImpl(UserRoleRepository userRoleRepository,
+                               UserRepository userRepository,
+                               ObjectProvider<CacheManager> cacheManagerProvider) {
+        this(userRoleRepository, userRepository,
+                cacheManagerProvider != null ? cacheManagerProvider.getIfAvailable() : null);
+    }
+
+    public TeamRoleServiceImpl(UserRoleRepository userRoleRepository,
+                               UserRepository userRepository,
+                               CacheManager cacheManager) {
         this.userRoleRepository = userRoleRepository;
         this.userRepository = userRepository;
+        this.cacheManager = cacheManager;
     }
 
     @Override
@@ -51,8 +73,24 @@ public class TeamRoleServiceImpl implements TeamRoleService {
                         return Mono.error(new IllegalArgumentException("游客账号不能授予团队角色"));
                     }
                     return userRoleRepository.replaceRoles(userId, normalized, operatorUserId)
+                            .then(evictUserPreviewCache(userId))
                             .thenReturn(normalized);
                 });
+    }
+
+    private Mono<Void> evictUserPreviewCache(Long userId) {
+        if (cacheManager == null || userId == null) {
+            return Mono.empty();
+        }
+        Cache cache = cacheManager.getCache(CacheConfig.CacheNames.CONVERSATIONS);
+        if (cache == null) {
+            return Mono.empty();
+        }
+        return Mono.fromRunnable(() -> {
+            cache.evict(userId.toString());
+            cache.evict(userId + ":M");
+            cache.evict(userId + ":U");
+        }).subscribeOn(Schedulers.boundedElastic()).then();
     }
 
     @Override

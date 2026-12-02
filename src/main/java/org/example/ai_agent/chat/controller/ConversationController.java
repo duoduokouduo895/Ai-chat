@@ -36,7 +36,7 @@ public class ConversationController {
 
     @PostMapping
     public Mono<Conversation> createConversation(Authentication authentication) {
-        return requestActorResolver.requireLegacyUserScopedActorId(authentication)
+        return requestActorResolver.requireUserId(authentication)
                 .flatMap(userId -> {
                     Conversation conversation = new Conversation();
                     conversation.setUserId(userId);
@@ -47,7 +47,7 @@ public class ConversationController {
 
     @PostMapping("/{conversationId}/messages")
     public Mono<Message> addMessage(@PathVariable Long conversationId, @Valid @RequestBody MessageDto messageDto, Authentication authentication) {
-        return requestActorResolver.requireLegacyUserScopedActorId(authentication)
+        return requestActorResolver.requireUserId(authentication)
                 .flatMap(userId -> conversationService.getConversationById(conversationId, userId)
                         .flatMap(conversation -> {
                             Message message = new Message();
@@ -66,39 +66,82 @@ public class ConversationController {
     public Flux<Message> getMessages(@PathVariable Long conversationId, Authentication authentication) {
         return requestActorResolver.resolve(authentication)
                 .flatMapMany(actor -> {
-                    Long actorId = actor.userId() != null ? actor.userId() : actor.adminId();
-                    if (actorId == null || actorId <= 0) {
-                        return Flux.error(new SecurityException("当前用户身份无效"));
+                    if (actor.isRecoveryAdmin() || actor.userId() == null || actor.userId() <= 0) {
+                        return Flux.error(new SecurityException("实例恢复管理员账号不能访问业务用户个人会话，请使用管理端专用接口"));
                     }
-                    return actor.isMaintainer() && !actor.isRecoveryAdmin()
-                            ? conversationService.getMessagesByConversationId(conversationId, actorId, false, true)
-                            : conversationService.getMessagesByConversationId(conversationId, actorId);
+                    return actor.isMaintainer()
+                            ? conversationService.getMessagesByConversationId(conversationId, actor.userId(), false, true)
+                            : conversationService.getMessagesByConversationId(conversationId, actor.userId());
                 });
     }
 
     @GetMapping("/recent")
     public Flux<ConversationWithPreview> getRecentConversations(Authentication authentication) {
-        return requestActorResolver.requireLegacyUserScopedActorId(authentication)
-                .flatMapMany(conversationService::getRecentConversationsWithPreview);
+        return requestActorResolver.resolve(authentication)
+                .flatMapMany(actor -> {
+                    if (actor.isRecoveryAdmin() || actor.userId() == null || actor.userId() <= 0) {
+                        return Flux.error(new SecurityException("实例恢复管理员账号不能访问业务用户个人会话，请使用管理端专用接口"));
+                    }
+                    return actor.isMaintainer()
+                            ? conversationService.getRecentConversationsWithPreview(actor.userId(), false, true)
+                            : conversationService.getRecentConversationsWithPreview(actor.userId());
+                });
     }
 
     @GetMapping("/admin")
     public Flux<ConversationWithPreview> getAllConversationsForAdmin(@RequestParam(defaultValue = "0") Integer page,
-                                                                     @RequestParam(defaultValue = "20") Integer size) {
-        return conversationService.getAllRecentConversations(page, size);
+                                                                     @RequestParam(defaultValue = "20") Integer size,
+                                                                     Authentication authentication) {
+        return requestActorResolver.resolve(authentication)
+                .flatMapMany(actor -> {
+                    if (!actor.admin()) {
+                        return Flux.error(new SecurityException("当前用户无权访问管理员资源"));
+                    }
+                    Flux<ConversationWithPreview> previews = conversationService.getAllRecentConversations(page, size);
+                    return actor.isRecoveryAdmin() ? previews : previews.map(ConversationController::metadataOnlyPreview);
+                });
     }
 
     @GetMapping("/admin/page")
     public Mono<AdminPageDto<ConversationWithPreview>> getAllConversationsPageForAdmin(
             @RequestParam(defaultValue = "0") Integer page,
             @RequestParam(defaultValue = "10") Integer size,
-            @RequestParam(required = false) String keyword) {
-        return conversationService.getAllRecentConversationsPage(page, size, keyword);
+            @RequestParam(required = false) String keyword,
+            Authentication authentication) {
+        return requestActorResolver.resolve(authentication)
+                .flatMap(actor -> {
+                    if (!actor.admin()) {
+                        return Mono.error(new SecurityException("当前用户无权访问管理员资源"));
+                    }
+                    Mono<AdminPageDto<ConversationWithPreview>> result =
+                            conversationService.getAllRecentConversationsPage(page, size, keyword);
+                    if (actor.isRecoveryAdmin()) {
+                        return result;
+                    }
+                    return result.map(pageDto -> new AdminPageDto<>(
+                            pageDto.getItems().stream().map(ConversationController::metadataOnlyPreview).toList(),
+                            pageDto.getTotal(),
+                            pageDto.getSummary()));
+                });
+    }
+
+    private static ConversationWithPreview metadataOnlyPreview(ConversationWithPreview item) {
+        if (item == null) {
+            return null;
+        }
+        return new ConversationWithPreview(
+                item.getId(),
+                item.getTitle(),
+                item.getCreatedAt(),
+                item.getUpdatedAt(),
+                item.getUserId(),
+                null,
+                null);
     }
 
     @DeleteMapping("/{conversationId}")
     public Mono<ResponseEntity<Void>> deleteConversation(@PathVariable Long conversationId, Authentication authentication) {
-        return requestActorResolver.requireLegacyUserScopedActorId(authentication)
+        return requestActorResolver.requireUserId(authentication)
                 .flatMap(userId -> conversationService.deleteConversation(conversationId, userId))
                 .thenReturn(new ResponseEntity<Void>(HttpStatus.NO_CONTENT));
     }

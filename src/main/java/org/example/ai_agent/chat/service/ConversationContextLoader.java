@@ -16,6 +16,7 @@ import org.example.ai_agent.chat.memory.ConversationHistory;
 import org.example.ai_agent.chat.memory.ConversationMemory;
 import org.example.ai_agent.chat.memory.ConversationMemoryBlock;
 import org.example.ai_agent.chat.memory.ConversationMemoryService;
+import org.example.ai_agent.knowledge.domain.RetrievalSnapshot;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -23,7 +24,9 @@ import reactor.core.publisher.Mono;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
@@ -33,6 +36,9 @@ public class ConversationContextLoader implements org.example.ai_agent.chat.doma
     private final ModelCatalogProperties models;
     private final ConversationMemoryService memory;
     private final ChatRetrievalReader retrievalReader;
+
+    public record AuthorizedHistory(ConversationHistory history,
+                                    ChatRetrievalReader.ConversationAccessSummary access) { }
 
     public ConversationContextLoader(MessageRepository messages, ModelCatalogProperties models,
                                      ConversationMemoryService memory) {
@@ -56,51 +62,96 @@ public class ConversationContextLoader implements org.example.ai_agent.chat.doma
         this.retrievalReader = retrievalReader;
     }
 
+    /**
+     * 先加载并按当前账号角色整轮过滤受限历史，再供问题改写、历史召回和最终回答共用。
+     */
+    public Mono<AuthorizedHistory> loadAuthorized(ChatRequest request) {
+        return load(request.getConversationId())
+                .flatMap(history -> filterForActor(request, history));
+    }
+
     public Mono<String> prepare(ChatRequest request, String input) {
-        return load(request.getConversationId()).flatMap(history -> prepare(request, input, history));
+        return loadAuthorized(request)
+                .flatMap(authorized -> prepareAuthorized(request, input, authorized));
     }
 
     Mono<String> prepare(ChatRequest request, String input, ConversationHistory history) {
-        Mono<Set<String>> restrictedTurnsMono = retrievalReader == null
-                ? Mono.just(Set.of())
-                : retrievalReader.findRestrictedTurnIds(
+        return filterForActor(request, history)
+                .flatMap(authorized -> prepareAuthorized(request, input, authorized));
+    }
+
+    Mono<String> prepareAuthorized(ChatRequest request, String input, AuthorizedHistory authorized) {
+        ConversationHistory sanitized = authorized.history();
+        boolean hasRestrictions = authorized.access().hasRestrictions();
+        String question = request.getTrimmedMessage();
+        boolean recall = !hasRestrictions
+                && sanitized.memory().hasArchive()
+                && ConversationMemoryBlock.refersToEarlierConversation(question);
+        String query = request.getRetrievalContext() != null && request.getRetrievalContext().question() != null
+                ? request.getRetrievalContext().question() : question;
+        Mono<List<ArchivedTurn>> recalled = recall
+                ? memory.recall(request.getConversationId(), query, memory.properties().getRecallMaxResults(), "auto")
+                : Mono.just(List.of());
+        return recalled.map(hits -> {
+            String prepared = prepareInput(request, input, sanitized, hits);
+            request.setInheritedContextSources(collectInheritedSources(request, authorized));
+            return prepared;
+        });
+    }
+
+    private Mono<AuthorizedHistory> filterForActor(ChatRequest request, ConversationHistory history) {
+        if (retrievalReader == null) {
+            return Mono.just(new AuthorizedHistory(history, ChatRetrievalReader.ConversationAccessSummary.EMPTY));
+        }
+        return retrievalReader.inspectConversationAccess(
                         request.getConversationId(),
                         request.getUserId(),
                         request.isAdminRequest(),
                         request.isMaintainerRequest())
-                .defaultIfEmpty(Set.of());
-
-        return restrictedTurnsMono.flatMap(restrictedTurnIds -> {
-            ConversationHistory sanitized = redactRestrictedHistory(history, restrictedTurnIds);
-            String question = request.getTrimmedMessage();
-            boolean recall = restrictedTurnIds.isEmpty()
-                    && sanitized.memory().hasArchive()
-                    && ConversationMemoryBlock.refersToEarlierConversation(question);
-            String query = request.getRetrievalContext() != null && request.getRetrievalContext().question() != null
-                    ? request.getRetrievalContext().question() : question;
-            Mono<List<ArchivedTurn>> recalled = recall
-                    ? memory.recall(request.getConversationId(), query, memory.properties().getRecallMaxResults(), "auto")
-                    : Mono.just(List.of());
-            return recalled.map(hits -> prepareInput(request, input, sanitized, hits));
-        });
+                .defaultIfEmpty(ChatRetrievalReader.ConversationAccessSummary.EMPTY)
+                .map(access -> new AuthorizedHistory(skipRestrictedTurns(history, access), access));
     }
 
-    private ConversationHistory redactRestrictedHistory(ConversationHistory history, Set<String> restrictedTurnIds) {
-        if (restrictedTurnIds == null || restrictedTurnIds.isEmpty()) {
+    private ConversationHistory skipRestrictedTurns(ConversationHistory history,
+                                                    ChatRetrievalReader.ConversationAccessSummary access) {
+        if (access == null || !access.hasRestrictions()) {
             return history;
         }
-        List<CompletedContextTurn> redactedTurns = history.turns().stream()
-                .map(turn -> turn.turnId() != null && restrictedTurnIds.contains(turn.turnId())
-                        ? new CompletedContextTurn(
-                                turn.turnId(),
-                                turn.userText(),
-                                ChatRetrievalReader.RESTRICTED_ANSWER_PLACEHOLDER,
-                                turn.completedAt(),
-                                turn.sequenceId())
-                        : turn)
+        Set<String> restrictedTurnIds = access.restrictedTurnIds();
+        // 整轮跳过受限轮次（userText 与 assistantText 一并移除），确保不泄露给改写模型或后续回答模型。
+        List<CompletedContextTurn> allowedTurns = history.turns().stream()
+                .filter(turn -> turn.turnId() == null || !restrictedTurnIds.contains(turn.turnId()))
                 .toList();
-        // 若会话包含降权后不可访问的受限轮次，不再向模型注入旧归档记忆摘要，防止摘要泄露内部笔记正文。
-        return new ConversationHistory(ConversationMemory.EMPTY, redactedTurns);
+        // 若会话存在降权后不可访问的受限轮次，清空归档记忆摘要以防摘要夹带内部笔记正文。
+        return new ConversationHistory(ConversationMemory.EMPTY, allowedTurns);
+    }
+
+    private List<RetrievalSnapshot.Source> collectInheritedSources(ChatRequest request, AuthorizedHistory authorized) {
+        Map<String, List<RetrievalSnapshot.Source>> byTurn = authorized.access().turnAuthoritySources();
+        if (byTurn == null || byTurn.isEmpty()) {
+            return List.of();
+        }
+        Set<String> restricted = authorized.access().restrictedTurnIds();
+        LinkedHashSet<RetrievalSnapshot.Source> inherited = new LinkedHashSet<>();
+        if (request.getContextTurns() != null) {
+            for (CompletedContextTurn turn : request.getContextTurns()) {
+                if (turn.turnId() != null && !restricted.contains(turn.turnId())) {
+                    List<RetrievalSnapshot.Source> sources = byTurn.get(turn.turnId());
+                    if (sources != null) {
+                        inherited.addAll(sources);
+                    }
+                }
+            }
+        }
+        // 若本次回答注入了归档记忆摘要，则一并继承非受限归档轮次的来源标识。
+        if (request.getMemoryBlock() != null && !request.getMemoryBlock().isBlank()) {
+            for (var entry : byTurn.entrySet()) {
+                if (!restricted.contains(entry.getKey())) {
+                    inherited.addAll(entry.getValue());
+                }
+            }
+        }
+        return inherited.isEmpty() ? List.of() : List.copyOf(inherited);
     }
 
     private String prepareInput(ChatRequest request, String input, ConversationHistory history,
@@ -143,6 +194,10 @@ public class ConversationContextLoader implements org.example.ai_agent.chat.doma
         request.setContextTurns(prepared.turns());
         request.setEstimatedInputTokens(prepared.estimatedInputTokens());
         request.setMemoryBlock(selection.memoryBlock());
+        if (selection.memoryBlock() == null || selection.memoryBlock().isBlank()) {
+            // 当归档记忆摘要因输入预算被裁掉或未注入时，同步关闭历史回查工具，避免工具直读归档原文而漏记归档来源。
+            request.setHistoryRecallAvailable(false);
+        }
         request.setMemoryCompactionDue(selection.compactionDue());
         if (!contexts.isEmpty()) request.setRetrievalContext(contexts.get(prepared.candidateIndex()));
         return prepared.input();

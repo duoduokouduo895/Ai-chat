@@ -174,8 +174,9 @@ class KnowledgeVisibilityRbacTest {
         when(messageRepository.findCompletedContextAfter(99L, 5L, 100))
                 .thenReturn(Flux.just(normalTurn, restrictedTurn));
         when(messageRepository.findLegacyContext(99L)).thenReturn(Flux.empty());
-        when(retrievalReader.findRestrictedTurnIds(99L, 42L, false, false))
-                .thenReturn(Mono.just(Set.of("turn-internal")));
+        when(retrievalReader.inspectConversationAccess(99L, 42L, false, false))
+                .thenReturn(Mono.just(new ChatRetrievalReader.ConversationAccessSummary(
+                        Set.of("turn-internal"), Set.of(201L, 202L), Map.of())));
 
         ConversationContextLoader loader = new ConversationContextLoader(
                 messageRepository, models, memoryService, retrievalReader);
@@ -192,10 +193,10 @@ class KnowledgeVisibilityRbacTest {
                 .assertNext(preparedInput -> {
                     assertThat(request.getMemoryBlock()).isNull();
                     assertThat(request.isHistoryRecallAvailable()).isFalse();
-                    assertThat(request.getContextTurns()).hasSize(2);
-                    assertThat(request.getContextTurns().get(0).assistantText()).isEqualTo("团队手册说明配置如下。");
-                    assertThat(request.getContextTurns().get(1).assistantText())
-                            .isEqualTo(ChatRetrievalReader.RESTRICTED_ANSWER_PLACEHOLDER);
+                    // 整轮跳过受限轮次（userText 与 assistantText 均不进入上下文）
+                    assertThat(request.getContextTurns()).hasSize(1);
+                    assertThat(request.getContextTurns().getFirst().turnId()).isEqualTo("turn-public");
+                    assertThat(request.getContextTurns().getFirst().assistantText()).isEqualTo("团队手册说明配置如下。");
                 })
                 .verifyComplete();
     }

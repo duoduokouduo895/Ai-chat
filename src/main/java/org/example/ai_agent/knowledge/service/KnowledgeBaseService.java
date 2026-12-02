@@ -55,7 +55,29 @@ public interface KnowledgeBaseService {
      */
     Flux<KnowledgeBaseDto> getAllKnowledgeBases(Integer page, Integer size);
 
+    default Flux<KnowledgeBaseDto> getVisibleKnowledgeBasesForAdmin(Long requesterUserId, Integer page, Integer size) {
+        return getVisibleKnowledgeBasesForAdmin(requesterUserId, false, page, size);
+    }
+
+    default Flux<KnowledgeBaseDto> getVisibleKnowledgeBasesForAdmin(Long requesterUserId, boolean includeMaintainerOnly,
+                                                                    Integer page, Integer size) {
+        return getAllKnowledgeBases(page, size);
+    }
+
     Mono<AdminPageDto<KnowledgeBaseDto>> getAllKnowledgeBasesPage(Integer page, Integer size, String keyword);
+
+    default Mono<AdminPageDto<KnowledgeBaseDto>> getVisibleKnowledgeBasesPageForAdmin(Long requesterUserId,
+                                                                                      Integer page, Integer size,
+                                                                                      String keyword) {
+        return getVisibleKnowledgeBasesPageForAdmin(requesterUserId, false, page, size, keyword);
+    }
+
+    default Mono<AdminPageDto<KnowledgeBaseDto>> getVisibleKnowledgeBasesPageForAdmin(Long requesterUserId,
+                                                                                      boolean includeMaintainerOnly,
+                                                                                      Integer page, Integer size,
+                                                                                      String keyword) {
+        return getAllKnowledgeBasesPage(page, size, keyword);
+    }
 
     /**
      * 管理员视角获取指定用户创建的知识库
@@ -66,6 +88,17 @@ public interface KnowledgeBaseService {
      * @return 知识库列表
      */
     Flux<KnowledgeBaseDto> getKnowledgeBasesByCreatorId(Long creatorId, Integer page, Integer size);
+
+    default Flux<KnowledgeBaseDto> getVisibleKnowledgeBasesByCreatorId(Long creatorId, Long requesterUserId,
+                                                                       Integer page, Integer size) {
+        return getVisibleKnowledgeBasesByCreatorId(creatorId, requesterUserId, false, page, size);
+    }
+
+    default Flux<KnowledgeBaseDto> getVisibleKnowledgeBasesByCreatorId(Long creatorId, Long requesterUserId,
+                                                                       boolean includeMaintainerOnly,
+                                                                       Integer page, Integer size) {
+        return getKnowledgeBasesByCreatorId(creatorId, page, size);
+    }
     
     /**
      * 获取知识库详情

@@ -54,14 +54,14 @@ public class AiController {
                                                     Authentication authentication) {
         return requestActorResolver.resolve(authentication)
                 .flatMapMany(actor -> {
-                    Long userId = actor.userId() != null ? actor.userId() : actor.adminId();
-                    if (userId == null) {
-                        return Flux.error(new SecurityException("当前用户身份无效"));
+                    if (actor.isRecoveryAdmin() || actor.userId() == null || actor.userId() <= 0) {
+                        return Flux.error(new SecurityException("实例恢复管理员账号不能发起个人对话"));
                     }
+                    Long userId = actor.userId();
                     chatRequest.setUserId(userId);
-                    chatRequest.setAdminRequest(actor.isRecoveryAdmin());
+                    chatRequest.setAdminRequest(false);
                     chatRequest.setMaintainerRequest(actor.isMaintainer());
-                    chatRequest.setActorType(actor.isRecoveryAdmin() ? "ADMIN" : actor.guest() ? "GUEST" : "USER");
+                    chatRequest.setActorType(actor.guest() ? "GUEST" : "USER");
                     chatRequest.setModel(chatModelRoutingPolicy.resolve(chatRequest));
 
                     log.info("Chat request accepted: model={}, knowledgeBaseCount={}",

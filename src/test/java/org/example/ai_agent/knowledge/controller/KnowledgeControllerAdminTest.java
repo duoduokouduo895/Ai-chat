@@ -114,7 +114,6 @@ class KnowledgeControllerAdminTest {
 
         KnowledgeBaseCreateDto request = new KnowledgeBaseCreateDto();
         request.setName("普通用户冒充管理员");
-        when(userRepository.findById(88L)).thenReturn(Mono.empty());
 
         StepVerifier.create(controller.createKnowledgeBaseForAdmin(request, 88L, normalUser))
                 .expectErrorSatisfies(error -> {

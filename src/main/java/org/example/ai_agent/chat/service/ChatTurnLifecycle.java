@@ -114,9 +114,13 @@ public class ChatTurnLifecycle {
     }
 
     private Mono<Void> persistRetrieval(Claim claim, ChatRequest request) {
-        if (request.getRetrievalContext() == null) return Mono.empty();
-        return Mono.defer(() -> chatTurnRepository.storeRetrieval(claim.turnId(),
-                        ChatRetrievalSnapshots.encode(request.getRetrievalContext())))
+        // 新版每轮均持久化权限快照（包含直接 RAG 来源、Agent 工具命中来源、上下文继承来源，
+        // 以及空依赖轮次的显式标记），用于与升级前旧版 NULL 快照（依赖未知）严格区分。
+        String encoded = ChatRetrievalSnapshots.encode(
+                request.getRetrievalContext(),
+                request.getToolRetrievedSources(),
+                request.getInheritedContextSources());
+        return Mono.defer(() -> chatTurnRepository.storeRetrieval(claim.turnId(), encoded))
                 .flatMap(updated -> updated == 1 ? Mono.empty() : chatTurnRepository.findById(claim.turnId())
                         .filter(row -> "COMPLETED".equals(row.getStatus()))
                         .switchIfEmpty(Mono.error(new IllegalStateException("ChatTurn retrieval persistence rejected")))

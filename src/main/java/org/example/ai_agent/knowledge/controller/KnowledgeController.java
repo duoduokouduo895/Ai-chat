@@ -68,10 +68,18 @@ public class KnowledgeController {
                                                                @RequestParam Long creatorId,
                                                                Authentication authentication) {
         return accessContextResolver.requireAdmin(authentication)
-                .then(accessContextResolver.requireExistingUserId(creatorId, "知识库归属用户不存在"))
-                .flatMap(validCreatorId -> "MAINTAINER_ONLY".equalsIgnoreCase(createRequest.getVisibilityScope())
-                        ? knowledgeBaseService.createKnowledgeBase(createRequest, validCreatorId, true, true)
-                        : knowledgeBaseService.createKnowledgeBase(createRequest, validCreatorId));
+                .then(accessContextResolver.resolve(authentication))
+                .flatMap(access -> {
+                    boolean requestedMaintainerOnly = "MAINTAINER_ONLY".equalsIgnoreCase(createRequest.getVisibilityScope());
+                    if (requestedMaintainerOnly && !access.isRecoveryAdmin() && !access.isMaintainer()) {
+                        return Mono.error(new SecurityException("仅维护者可创建仅维护者可见的知识库"));
+                    }
+                    return accessContextResolver.requireExistingUserId(creatorId, "知识库归属用户不存在")
+                            .flatMap(validCreatorId -> requestedMaintainerOnly
+                                    ? knowledgeBaseService.createKnowledgeBase(
+                                            createRequest, validCreatorId, access.isRecoveryAdmin(), access.isMaintainer())
+                                    : knowledgeBaseService.createKnowledgeBase(createRequest, validCreatorId));
+                });
     }
 
     @GetMapping("/bases")
@@ -88,16 +96,38 @@ public class KnowledgeController {
 
     @GetMapping("/admin/bases")
     public Flux<KnowledgeBaseDto> getAllKnowledgeBasesForAdmin(@RequestParam(defaultValue = "0") Integer page,
-                                                                @RequestParam(defaultValue = "100") Integer size) {
-        return knowledgeBaseService.getAllKnowledgeBases(page, size);
+                                                                @RequestParam(defaultValue = "100") Integer size,
+                                                                Authentication authentication) {
+        return accessContextResolver.resolve(authentication)
+                .flatMapMany(access -> {
+                    if (!access.isAdmin()) {
+                        return Flux.error(new SecurityException("当前用户无权访问管理员资源"));
+                    }
+                    if (access.isRecoveryAdmin()) {
+                        return knowledgeBaseService.getAllKnowledgeBases(page, size);
+                    }
+                    return knowledgeBaseService.getVisibleKnowledgeBasesForAdmin(
+                            access.userId(), access.isMaintainer(), page, size);
+                });
     }
 
     @GetMapping("/admin/bases/page")
     public Mono<AdminPageDto<KnowledgeBaseDto>> getAllKnowledgeBasesPageForAdmin(
             @RequestParam(defaultValue = "0") Integer page,
             @RequestParam(defaultValue = "10") Integer size,
-            @RequestParam(required = false) String keyword) {
-        return knowledgeBaseService.getAllKnowledgeBasesPage(page, size, keyword);
+            @RequestParam(required = false) String keyword,
+            Authentication authentication) {
+        return accessContextResolver.resolve(authentication)
+                .flatMap(access -> {
+                    if (!access.isAdmin()) {
+                        return Mono.error(new SecurityException("当前用户无权访问管理员资源"));
+                    }
+                    if (access.isRecoveryAdmin()) {
+                        return knowledgeBaseService.getAllKnowledgeBasesPage(page, size, keyword);
+                    }
+                    return knowledgeBaseService.getVisibleKnowledgeBasesPageForAdmin(
+                            access.userId(), access.isMaintainer(), page, size, keyword);
+                });
     }
 
     @PostMapping("/admin/chunk-search/rebuild")

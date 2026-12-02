@@ -149,6 +149,112 @@ public interface KnowledgeDocumentRepository extends ReactiveCrudRepository<Know
     Flux<DocumentListProjection> findSummariesByUploaderId(Long uploaderId, int limit, long offset);
 
     @Query("""
+            SELECT d.id, d.knowledge_base_id, kb.name AS knowledge_base_name,
+                   d.title, d.file_name, d.file_type, d.file_size, d.oss_path, d.oss_url,
+                   d.parse_status, d.character_count, d.chunk_count, d.is_embedded,
+                   d.embedding_status, d.metadata, d.uploader_id, u.username AS uploader_name,
+                   d.created_at, d.updated_at
+            FROM knowledge_documents d
+            LEFT JOIN knowledge_bases kb ON kb.id = d.knowledge_base_id
+            LEFT JOIN users u ON u.user_id = d.uploader_id
+            WHERE d.deletion_status = 'ACTIVE' AND kb.deletion_status = 'ACTIVE'
+              AND (kb.visibility_scope = 'TEAM_ALL'
+                   OR (:includeMaintainerOnly = TRUE AND kb.visibility_scope = 'MAINTAINER_ONLY')
+                   OR (kb.visibility_scope = 'PRIVATE' AND kb.creator_id = :requesterUserId))
+            ORDER BY d.updated_at DESC
+            LIMIT :limit OFFSET :offset
+            """)
+    Flux<DocumentListProjection> findVisibleAdminSummaries(Long requesterUserId, boolean includeMaintainerOnly,
+                                                           int limit, long offset);
+
+    @Query("""
+            SELECT d.id, d.knowledge_base_id, kb.name AS knowledge_base_name,
+                   d.title, d.file_name, d.file_type, d.file_size, d.oss_path, d.oss_url,
+                   d.parse_status, d.character_count, d.chunk_count, d.is_embedded,
+                   d.embedding_status, d.metadata, d.uploader_id, u.username AS uploader_name,
+                   d.created_at, d.updated_at
+            FROM knowledge_documents d
+            LEFT JOIN knowledge_bases kb ON kb.id = d.knowledge_base_id
+            LEFT JOIN users u ON u.user_id = d.uploader_id
+            WHERE d.deletion_status = 'ACTIVE' AND kb.deletion_status = 'ACTIVE'
+              AND (kb.visibility_scope = 'TEAM_ALL'
+                   OR (:includeMaintainerOnly = TRUE AND kb.visibility_scope = 'MAINTAINER_ONLY')
+                   OR (kb.visibility_scope = 'PRIVATE' AND kb.creator_id = :requesterUserId))
+              AND (:keyword IS NULL
+                   OR LOWER(COALESCE(d.file_name, '')) LIKE CONCAT('%', LOWER(:keyword), '%')
+                   OR LOWER(COALESCE(d.title, '')) LIKE CONCAT('%', LOWER(:keyword), '%')
+                   OR LOWER(COALESCE(kb.name, '')) LIKE CONCAT('%', LOWER(:keyword), '%')
+                   OR LOWER(COALESCE(u.username, '')) LIKE CONCAT('%', LOWER(:keyword), '%')
+                   OR CAST(d.id AS CHAR) = :keyword
+                   OR CAST(d.uploader_id AS CHAR) = :keyword)
+              AND (:parseStatus IS NULL OR d.parse_status = :parseStatus)
+              AND (:embeddingStatus IS NULL
+                   OR (CASE WHEN d.is_embedded = TRUE THEN 'EMBEDDED' ELSE d.embedding_status END) = :embeddingStatus)
+            ORDER BY d.updated_at DESC
+            LIMIT :limit OFFSET :offset
+            """)
+    Flux<DocumentListProjection> findVisibleAdminPage(Long requesterUserId, boolean includeMaintainerOnly,
+                                                      String keyword, String parseStatus,
+                                                      String embeddingStatus, int limit, long offset);
+
+    @Query("""
+            SELECT COUNT(*)
+            FROM knowledge_documents d
+            LEFT JOIN knowledge_bases kb ON kb.id = d.knowledge_base_id
+            LEFT JOIN users u ON u.user_id = d.uploader_id
+            WHERE d.deletion_status = 'ACTIVE' AND kb.deletion_status = 'ACTIVE'
+              AND (kb.visibility_scope = 'TEAM_ALL'
+                   OR (:includeMaintainerOnly = TRUE AND kb.visibility_scope = 'MAINTAINER_ONLY')
+                   OR (kb.visibility_scope = 'PRIVATE' AND kb.creator_id = :requesterUserId))
+              AND (:keyword IS NULL
+                   OR LOWER(COALESCE(d.file_name, '')) LIKE CONCAT('%', LOWER(:keyword), '%')
+                   OR LOWER(COALESCE(d.title, '')) LIKE CONCAT('%', LOWER(:keyword), '%')
+                   OR LOWER(COALESCE(kb.name, '')) LIKE CONCAT('%', LOWER(:keyword), '%')
+                   OR LOWER(COALESCE(u.username, '')) LIKE CONCAT('%', LOWER(:keyword), '%')
+                   OR CAST(d.id AS CHAR) = :keyword
+                   OR CAST(d.uploader_id AS CHAR) = :keyword)
+              AND (:parseStatus IS NULL OR d.parse_status = :parseStatus)
+              AND (:embeddingStatus IS NULL
+                   OR (CASE WHEN d.is_embedded = TRUE THEN 'EMBEDDED' ELSE d.embedding_status END) = :embeddingStatus)
+            """)
+    Mono<Long> countVisibleAdminPage(Long requesterUserId, boolean includeMaintainerOnly,
+                                     String keyword, String parseStatus, String embeddingStatus);
+
+    @Query("""
+            SELECT COUNT(*) AS document_count,
+                   COUNT(DISTINCT d.uploader_id) AS uploader_count,
+                   COALESCE(SUM(d.file_size), 0) AS total_file_size
+            FROM knowledge_documents d
+            INNER JOIN knowledge_bases kb ON kb.id = d.knowledge_base_id
+            WHERE d.deletion_status = 'ACTIVE' AND kb.deletion_status = 'ACTIVE'
+              AND (kb.visibility_scope = 'TEAM_ALL'
+                   OR (:includeMaintainerOnly = TRUE AND kb.visibility_scope = 'MAINTAINER_ONLY')
+                   OR (kb.visibility_scope = 'PRIVATE' AND kb.creator_id = :requesterUserId))
+            """)
+    Mono<AdminDocumentSummaryProjection> summarizeVisibleForAdmin(Long requesterUserId,
+                                                                  boolean includeMaintainerOnly);
+
+    @Query("""
+            SELECT d.id, d.knowledge_base_id, kb.name AS knowledge_base_name,
+                   d.title, d.file_name, d.file_type, d.file_size, d.oss_path, d.oss_url,
+                   d.parse_status, d.character_count, d.chunk_count, d.is_embedded,
+                   d.embedding_status, d.metadata, d.uploader_id, u.username AS uploader_name,
+                   d.created_at, d.updated_at
+            FROM knowledge_documents d
+            LEFT JOIN knowledge_bases kb ON kb.id = d.knowledge_base_id
+            LEFT JOIN users u ON u.user_id = d.uploader_id
+            WHERE d.deletion_status = 'ACTIVE' AND kb.deletion_status = 'ACTIVE' AND d.uploader_id = :uploaderId
+              AND (kb.visibility_scope = 'TEAM_ALL'
+                   OR (:includeMaintainerOnly = TRUE AND kb.visibility_scope = 'MAINTAINER_ONLY')
+                   OR (kb.visibility_scope = 'PRIVATE' AND kb.creator_id = :requesterUserId))
+            ORDER BY d.created_at DESC
+            LIMIT :limit OFFSET :offset
+            """)
+    Flux<DocumentListProjection> findVisibleSummariesByUploaderId(Long uploaderId, Long requesterUserId,
+                                                                  boolean includeMaintainerOnly,
+                                                                  int limit, long offset);
+
+    @Query("""
             SELECT COUNT(*) AS document_count,
                    COALESCE(SUM(CASE WHEN parse_status = 'COMPLETED' THEN 1 ELSE 0 END), 0)
                        AS parsed_document_count,

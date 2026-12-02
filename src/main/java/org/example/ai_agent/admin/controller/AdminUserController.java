@@ -134,22 +134,78 @@ public class AdminUserController {
     @GetMapping("/{userId}/conversations")
     public Flux<ConversationWithPreview> getUserConversations(@PathVariable Long userId,
                                                               @RequestParam(defaultValue = "0") Integer page,
-                                                              @RequestParam(defaultValue = "10") Integer size) {
-        return conversationService.getConversationsForAdminByUserId(userId, page, size);
+                                                              @RequestParam(defaultValue = "10") Integer size,
+                                                              Authentication authentication) {
+        if (authentication == null || requestActorResolver == null) {
+            return Flux.error(new SecurityException("当前用户未认证"));
+        }
+        return requestActorResolver.resolve(authentication)
+                .flatMapMany(actor -> {
+                    if (!actor.admin()) {
+                        return Flux.error(new SecurityException("当前用户无权访问管理员资源"));
+                    }
+                    Flux<ConversationWithPreview> previews =
+                            conversationService.getConversationsForAdminByUserId(userId, page, size);
+                    return actor.isRecoveryAdmin()
+                            ? previews
+                            : previews.map(AdminUserController::metadataOnlyPreview);
+                });
     }
 
     @GetMapping("/{userId}/documents")
     public Flux<DocumentDto> getUserDocuments(@PathVariable Long userId,
                                               @RequestParam(defaultValue = "0") Integer page,
-                                              @RequestParam(defaultValue = "10") Integer size) {
-        return documentService.getDocumentsByUploaderId(userId, page, size);
+                                              @RequestParam(defaultValue = "10") Integer size,
+                                              Authentication authentication) {
+        if (authentication == null || requestActorResolver == null) {
+            return Flux.error(new SecurityException("当前用户未认证"));
+        }
+        return requestActorResolver.resolve(authentication)
+                .flatMapMany(actor -> {
+                    if (!actor.admin()) {
+                        return Flux.error(new SecurityException("当前用户无权访问管理员资源"));
+                    }
+                    if (actor.isRecoveryAdmin()) {
+                        return documentService.getDocumentsByUploaderId(userId, page, size);
+                    }
+                    return documentService.getVisibleDocumentsByUploaderId(
+                            userId, actor.userId(), actor.isMaintainer(), page, size);
+                });
     }
 
     @GetMapping("/{userId}/knowledge-bases")
     public Flux<KnowledgeBaseDto> getUserKnowledgeBases(@PathVariable Long userId,
                                                         @RequestParam(defaultValue = "0") Integer page,
-                                                        @RequestParam(defaultValue = "10") Integer size) {
-        return knowledgeBaseService.getKnowledgeBasesByCreatorId(userId, page, size);
+                                                        @RequestParam(defaultValue = "10") Integer size,
+                                                        Authentication authentication) {
+        if (authentication == null || requestActorResolver == null) {
+            return Flux.error(new SecurityException("当前用户未认证"));
+        }
+        return requestActorResolver.resolve(authentication)
+                .flatMapMany(actor -> {
+                    if (!actor.admin()) {
+                        return Flux.error(new SecurityException("当前用户无权访问管理员资源"));
+                    }
+                    if (actor.isRecoveryAdmin()) {
+                        return knowledgeBaseService.getKnowledgeBasesByCreatorId(userId, page, size);
+                    }
+                    return knowledgeBaseService.getVisibleKnowledgeBasesByCreatorId(
+                            userId, actor.userId(), actor.isMaintainer(), page, size);
+                });
+    }
+
+    private static ConversationWithPreview metadataOnlyPreview(ConversationWithPreview item) {
+        if (item == null) {
+            return null;
+        }
+        return new ConversationWithPreview(
+                item.getId(),
+                item.getTitle(),
+                item.getCreatedAt(),
+                item.getUpdatedAt(),
+                item.getUserId(),
+                null,
+                null);
     }
 
     @DeleteMapping("/{userId}")

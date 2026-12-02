@@ -170,8 +170,9 @@ public class ConversationServiceImpl implements ConversationService {
                 })
                 .flatMapMany(validatedId -> conversationRepository.findById(validatedId)
                         .switchIfEmpty(Mono.error(new IllegalArgumentException("Conversation does not exist: " + validatedId)))
-                        .flatMapMany(conversation -> messageRepository.findByConversationIdOrderByTimestampAsc(conversation.getId())
-                                .concatMap(message -> retrievalReader.attach(message, conversation.getUserId(), false))))
+                        .flatMapMany(conversation -> loadConversationAccess(conversation.getId(), conversation.getUserId(), false, false)
+                                .flatMapMany(access -> messageRepository.findByConversationIdOrderByTimestampAsc(conversation.getId())
+                                        .concatMap(message -> attachAndApplyAccess(message, conversation.getUserId(), false, false, access)))))
                 .doOnError(error -> logger.error("Failed to load messages for conversation {}", conversationId, error));
     }
 
@@ -184,36 +185,134 @@ public class ConversationServiceImpl implements ConversationService {
     public Flux<Message> getMessagesByConversationId(Long conversationId, Long userId,
                                                      boolean recoveryAdmin, boolean maintainer) {
         return getConversationById(conversationId, userId)
-                .flatMapMany(conversation -> messageRepository.findByConversationIdOrderByTimestampAsc(conversation.getId())
-                        .concatMap(message -> maintainer && !recoveryAdmin
-                                ? retrievalReader.attach(message, userId, false, true)
-                                : retrievalReader.attach(message, userId, recoveryAdmin))
-                        .switchIfEmpty(Flux.defer(() -> {
-                            logger.warn("Conversation {} for user {} exists but has no message records", conversation.getId(), userId);
-                            return Flux.empty();
-                        })));
+                .flatMapMany(conversation -> loadConversationAccess(conversation.getId(), userId, recoveryAdmin, maintainer)
+                        .flatMapMany(access -> messageRepository.findByConversationIdOrderByTimestampAsc(conversation.getId())
+                                .concatMap(message -> attachAndApplyAccess(message, userId, recoveryAdmin, maintainer, access))
+                                .switchIfEmpty(Flux.defer(() -> {
+                                    logger.warn("Conversation {} for user {} exists but has no message records", conversation.getId(), userId);
+                                    return Flux.empty();
+                                }))));
+    }
+
+    private Mono<ChatRetrievalReader.ConversationAccessSummary> loadConversationAccess(Long conversationId,
+                                                                                       Long userId,
+                                                                                       boolean recoveryAdmin,
+                                                                                       boolean maintainer) {
+        if (retrievalReader == null) {
+            return Mono.just(ChatRetrievalReader.ConversationAccessSummary.EMPTY);
+        }
+        Mono<ChatRetrievalReader.ConversationAccessSummary> accessMono =
+                retrievalReader.inspectConversationAccess(conversationId, userId, recoveryAdmin, maintainer);
+        if (accessMono == null) {
+            return Mono.just(ChatRetrievalReader.ConversationAccessSummary.EMPTY);
+        }
+        return accessMono.defaultIfEmpty(ChatRetrievalReader.ConversationAccessSummary.EMPTY);
+    }
+
+    private Mono<Message> attachAndApplyAccess(Message message,
+                                               Long userId,
+                                               boolean recoveryAdmin,
+                                               boolean maintainer,
+                                               ChatRetrievalReader.ConversationAccessSummary access) {
+        Mono<Message> attached = retrievalReader == null
+                ? Mono.just(message)
+                : (maintainer && !recoveryAdmin
+                ? retrievalReader.attach(message, userId, false, true)
+                : retrievalReader.attach(message, userId, recoveryAdmin));
+        if (attached == null) {
+            attached = Mono.just(message);
+        }
+        return attached.map(resolved -> {
+            if ("ai".equals(resolved.getSender())
+                    && resolved.getId() != null
+                    && access.restrictedMessageIds().contains(resolved.getId())) {
+                resolved.setContent(ChatRetrievalReader.RESTRICTED_ANSWER_PLACEHOLDER);
+            }
+            return resolved;
+        });
     }
 
     @Override
     public Flux<ConversationWithPreview> getRecentConversationsWithPreview(Long userId) {
+        return getRecentConversationsWithPreview(userId, false, false);
+    }
+
+    @Override
+    public Flux<ConversationWithPreview> getRecentConversationsWithPreview(Long userId,
+                                                                           boolean recoveryAdmin,
+                                                                           boolean maintainer) {
         logger.info("Loading recent conversations for user {}", userId);
         if (userId == null || userId <= 0) {
             return Flux.error(new IllegalArgumentException("User ID must be greater than 0"));
         }
 
-        return readRecentConversations(userId)
+        String cacheKey = recentConversationsCacheKey(userId, maintainer);
+        return readRecentConversations(cacheKey)
                 .switchIfEmpty(Mono.defer(() -> {
                     logger.debug("Recent conversations cache miss for user {}, loading from database", userId);
                     return conversationRepository.findRecentPreviewsByUserId(userId)
                             .timeout(Duration.ofSeconds(10))
                             .collectList()
-                            .flatMap(list -> writeRecentConversations(userId, list).thenReturn(list));
+                            .flatMap(list -> writeRecentConversations(cacheKey, list).thenReturn(list));
                 }))
                 .flatMapMany(Flux::fromIterable)
+                .concatMap(preview -> sanitizePreview(preview, userId, recoveryAdmin, maintainer))
                 .onErrorResume(error -> {
                     logger.error("Failed to load recent conversations for user {}", userId, error);
                     return Flux.empty();
                 });
+    }
+
+    private Mono<ConversationWithPreview> sanitizePreview(ConversationWithPreview preview,
+                                                          Long userId,
+                                                          boolean recoveryAdmin,
+                                                          boolean maintainer) {
+        if (preview == null) {
+            return Mono.empty();
+        }
+        if (preview.getId() == null || retrievalReader == null) {
+            return Mono.just(preview);
+        }
+        Mono<ChatRetrievalReader.ConversationAccessSummary> accessMono = retrievalReader
+                .inspectConversationAccess(preview.getId(), userId, recoveryAdmin, maintainer);
+        if (accessMono == null) {
+            return Mono.just(preview);
+        }
+        return accessMono
+                .defaultIfEmpty(ChatRetrievalReader.ConversationAccessSummary.EMPTY)
+                .flatMap(access -> {
+                    if (!access.hasRestrictions()) {
+                        return Mono.just(preview);
+                    }
+                    return messageRepository.findByConversationIdOrderByTimestampAsc(preview.getId())
+                            .collectList()
+                            .map(messages -> rebuildSanitizedPreview(preview, messages, access.restrictedMessageIds()));
+                });
+    }
+
+    private ConversationWithPreview rebuildSanitizedPreview(ConversationWithPreview original,
+                                                            List<Message> messages,
+                                                            java.util.Set<Long> restrictedMessageIds) {
+        List<Message> visible = messages.stream()
+                .filter(message -> message.getId() == null || !restrictedMessageIds.contains(message.getId()))
+                .toList();
+        String firstUser = visible.stream()
+                .filter(message -> "user".equals(message.getSender()))
+                .map(Message::getContent)
+                .findFirst()
+                .orElse(ChatRetrievalReader.RESTRICTED_PREVIEW_PLACEHOLDER);
+        String lastMessage = visible.isEmpty()
+                ? ChatRetrievalReader.RESTRICTED_PREVIEW_PLACEHOLDER
+                : visible.get(visible.size() - 1).getContent();
+        ConversationWithPreview copy = new ConversationWithPreview();
+        copy.setId(original.getId());
+        copy.setTitle(original.getTitle());
+        copy.setCreatedAt(original.getCreatedAt());
+        copy.setUpdatedAt(original.getUpdatedAt());
+        copy.setUserId(original.getUserId());
+        copy.setFirstUserMessage(firstUser);
+        copy.setLastMessage(lastMessage);
+        return copy;
     }
 
     @Override
@@ -321,33 +420,37 @@ public class ConversationServiceImpl implements ConversationService {
                 .doOnError(error -> logger.warn("Conversation {} ownership check failed: {}", conversationId, error.getMessage()));
     }
 
+    private String recentConversationsCacheKey(Long userId, boolean maintainer) {
+        return userId + (maintainer ? ":M" : ":U");
+    }
+
     @SuppressWarnings("unchecked")
-    private Mono<List<ConversationWithPreview>> readRecentConversations(Long userId) {
+    private Mono<List<ConversationWithPreview>> readRecentConversations(String cacheKey) {
         Cache cache = recentConversationsCache();
         if (cache == null) {
             return Mono.empty();
         }
 
-        return Mono.fromCallable(() -> cache.get(userId.toString(), List.class))
+        return Mono.fromCallable(() -> cache.get(cacheKey, List.class))
                 .subscribeOn(Schedulers.boundedElastic())
                 .flatMap(cachedList -> {
                     if (cachedList == null) {
                         return Mono.empty();
                     }
-                    logger.debug("Recent conversations cache hit for user {}", userId);
+                    logger.debug("Recent conversations cache hit for key {}", cacheKey);
                     return Mono.just((List<ConversationWithPreview>) cachedList);
                 });
     }
 
-    private Mono<Void> writeRecentConversations(Long userId, List<ConversationWithPreview> conversations) {
+    private Mono<Void> writeRecentConversations(String cacheKey, List<ConversationWithPreview> conversations) {
         Cache cache = recentConversationsCache();
         if (cache == null) {
             return Mono.empty();
         }
 
         return Mono.fromRunnable(() -> {
-                    cache.put(userId.toString(), conversations);
-                    logger.debug("Recent conversations cache populated for user {}", userId);
+                    cache.put(cacheKey, conversations);
+                    logger.debug("Recent conversations cache populated for key {}", cacheKey);
                 })
                 .subscribeOn(Schedulers.boundedElastic())
                 .then();
@@ -361,6 +464,8 @@ public class ConversationServiceImpl implements ConversationService {
 
         return Mono.fromRunnable(() -> {
                     cache.evict(userId.toString());
+                    cache.evict(recentConversationsCacheKey(userId, true));
+                    cache.evict(recentConversationsCacheKey(userId, false));
                     logger.debug("Recent conversations cache evicted for user {}", userId);
                 })
                 .subscribeOn(Schedulers.boundedElastic())

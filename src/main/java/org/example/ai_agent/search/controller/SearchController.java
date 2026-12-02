@@ -60,8 +60,15 @@ public class SearchController {
 
         return ReactiveSecurityContextHolder.getContext()
                 .map(SecurityContext::getAuthentication)
-                .flatMap(requestActorResolver::requireLegacyUserScopedActorId)
-                .flatMapMany(userId -> searchService.searchConversations(userId, query, startDate, endDate, models, page, size));
+                .flatMap(requestActorResolver::resolve)
+                .flatMapMany(actor -> {
+                    if (actor.isRecoveryAdmin() || actor.userId() == null || actor.userId() <= 0) {
+                        return Flux.error(new SecurityException("实例恢复管理员账号不能执行个人会话搜索"));
+                    }
+                    return actor.isMaintainer()
+                            ? searchService.searchConversations(actor.userId(), false, true, query, startDate, endDate, models, page, size)
+                            : searchService.searchConversations(actor.userId(), query, startDate, endDate, models, page, size);
+                });
     }
 
     /**
@@ -77,7 +84,7 @@ public class SearchController {
             @RequestParam(defaultValue = "5") @Min(1) @Max(20) int size) {
         return ReactiveSecurityContextHolder.getContext()
                 .map(SecurityContext::getAuthentication)
-                .flatMap(requestActorResolver::requireLegacyUserScopedActorId)
+                .flatMap(requestActorResolver::requireUserId)
                 .flatMap(userId -> searchService.getSearchSuggestions(userId, prefix, size));
     }
 
@@ -87,7 +94,7 @@ public class SearchController {
     public Mono<Void> recordSearchHistory(@Valid @RequestBody SearchHistoryDto searchHistoryDto) {
         return ReactiveSecurityContextHolder.getContext()
                 .map(SecurityContext::getAuthentication)
-                .flatMap(requestActorResolver::requireLegacyUserScopedActorId)
+                .flatMap(requestActorResolver::requireUserId)
                 .flatMap(userId -> searchService.recordSearchHistory(userId, searchHistoryDto.getQuery(), searchHistoryDto.getType()));
     }
 
@@ -96,7 +103,7 @@ public class SearchController {
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
         return ReactiveSecurityContextHolder.getContext()
                 .map(SecurityContext::getAuthentication)
-                .flatMap(requestActorResolver::requireLegacyUserScopedActorId)
+                .flatMap(requestActorResolver::requireUserId)
                 .flatMapMany(userId -> searchService.getSearchHistory(userId, size));
     }
 
@@ -104,7 +111,7 @@ public class SearchController {
     public Mono<Void> clearSearchHistory() {
         return ReactiveSecurityContextHolder.getContext()
                 .map(SecurityContext::getAuthentication)
-                .flatMap(requestActorResolver::requireLegacyUserScopedActorId)
+                .flatMap(requestActorResolver::requireUserId)
                 .flatMap(searchService::clearSearchHistory);
     }
 
@@ -112,7 +119,7 @@ public class SearchController {
     public Mono<String> cleanupDuplicateSearchHistory() {
         return ReactiveSecurityContextHolder.getContext()
                 .map(SecurityContext::getAuthentication)
-                .flatMap(requestActorResolver::requireLegacyUserScopedActorId)
+                .flatMap(requestActorResolver::requireUserId)
                 .flatMap(searchService::cleanupDuplicateSearchHistory);
     }
 

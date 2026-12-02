@@ -49,8 +49,12 @@ public class ChatStreamEventFactory {
     }
 
     public ServerSentEvent<String> retrieval(ChatRetrievalReader.View view) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("status", view.status());
+        payload.put("channels", view.channels());
+        payload.put("sources", view.sources());
         return ServerSentEvent.<String>builder().event("retrieval")
-                .data(toJson(Map.of("status", view.status(), "channels", view.channels(), "sources", view.sources()))).build();
+                .data(toJson(payload)).build();
     }
 
     public ServerSentEvent<String> complete(String turnId) {

@@ -18,6 +18,11 @@ import reactor.core.publisher.Mono;
         return getMessagesByConversationId(conversationId, userId);
     }
     Flux<ConversationWithPreview> getRecentConversationsWithPreview(Long userId);
+    default Flux<ConversationWithPreview> getRecentConversationsWithPreview(Long userId,
+                                                                            boolean recoveryAdmin,
+                                                                            boolean maintainer) {
+        return getRecentConversationsWithPreview(userId);
+    }
     Flux<ConversationWithPreview> getAllRecentConversations(Integer page, Integer size);
     Mono<AdminPageDto<ConversationWithPreview>> getAllRecentConversationsPage(Integer page, Integer size,
                                                                               String keyword);

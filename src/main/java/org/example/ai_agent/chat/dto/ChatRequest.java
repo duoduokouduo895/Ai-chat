@@ -29,6 +29,14 @@ import lombok.Builder;
 public class ChatRequest {
     @JsonIgnore
     private org.example.ai_agent.knowledge.service.RagService.RetrievalContext retrievalContext;
+    /** 本轮所依赖的历史上下文来源标识，用于持久化复述轮次的权限继承。 */
+    @JsonIgnore
+    private java.util.List<org.example.ai_agent.knowledge.domain.RetrievalSnapshot.Source> inheritedContextSources;
+    /** 本轮在 Agent 模式下经由知识库工具实际交给模型的命中来源。 */
+    @JsonIgnore
+    @Builder.Default
+    private java.util.List<org.example.ai_agent.knowledge.domain.RetrievalSnapshot.Source> toolRetrievedSources =
+            new java.util.concurrent.CopyOnWriteArrayList<>();
     @JsonIgnore
     private java.util.List<org.example.ai_agent.chat.domain.CompletedContextTurn> contextTurns;
 
@@ -235,5 +243,19 @@ public class ChatRequest {
 
     public boolean isMaintainerRequest() {
         return Boolean.TRUE.equals(maintainerRequest);
+    }
+
+    public void recordToolRetrievedSources(java.util.List<org.example.ai_agent.knowledge.domain.RetrievalSnapshot.Source> sources) {
+        if (sources == null || sources.isEmpty()) {
+            return;
+        }
+        if (this.toolRetrievedSources == null) {
+            this.toolRetrievedSources = new java.util.concurrent.CopyOnWriteArrayList<>();
+        }
+        for (var source : sources) {
+            if (source != null && !this.toolRetrievedSources.contains(source)) {
+                this.toolRetrievedSources.add(source);
+            }
+        }
     }
 }
