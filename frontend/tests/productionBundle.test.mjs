@@ -147,10 +147,14 @@ assert.ok(builtIndex.indexOf('<div id="app"></div>') < builtIndex.indexOf('id="s
 const headersPath = path.join(distDir, '_headers');
 assert.ok(fs.existsSync(headersPath), 'Vite must copy public/_headers into dist');
 const headerRules = parseCfHeaders(fs.readFileSync(headersPath, 'utf8'));
-assert.deepEqual(headerRules.map((rule) => rule.path), ['/js/*', '/assets/*']);
-for (const rule of headerRules) {
+assert.deepEqual(headerRules.map((rule) => rule.path), ['/*', '/js/*', '/assets/*']);
+const globalRule = headerRules.find((rule) => rule.path === '/*');
+assert.equal(globalRule.headers['cache-control'], undefined, 'HTML/global rule must not set immutable cache-control');
+assert.equal(globalRule.headers['x-content-type-options'], 'nosniff');
+assert.equal(globalRule.headers['x-frame-options'], 'DENY');
+assert.equal(globalRule.headers['referrer-policy'], 'strict-origin-when-cross-origin');
+for (const rule of headerRules.filter((item) => item.path !== '/*')) {
   assert.equal(rule.headers['cache-control'], 'public, max-age=31536000, immutable');
 }
-assert.equal(headerRules.some((rule) => rule.path === '/*' || rule.path === '/'), false);
 
 console.log(`production_bundle_test=PASS chunks=${chunkFiles.length}`);
